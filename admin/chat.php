@@ -132,19 +132,7 @@ if ($currentCard) {
     </style>
 </head>
 <body>
-<div class="header">
-    <div>
-        <span class="back-btn" onclick="location.href='chat.php'">← 返回</span>
-        客服聊天管理
-    </div>
-    <div>
-        <a href="index.php">首页</a>
-        <a href="cards.php">卡密</a>
-        <a href="apis.php">API</a>
-        <a href="chat.php">客服聊天<?php if ($unreadChat > 0): ?><span class="chat-dot"></span><?php endif; ?></a>
-        <a href="logout.php">退出</a>
-    </div>
-</div>
+<?php adminHeader('客服聊天管理'); ?>
 
 <div class="main">
     <!-- 左侧会话列表 -->

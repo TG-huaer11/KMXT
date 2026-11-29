@@ -111,12 +111,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['card_key'])) {
         $pdo->prepare("UPDATE cards SET status = 1, used_api_id = ?, used_time = ?, view_count = 1 WHERE id = ?")
             ->execute([$api['id'], $now, $card['id']]);
 
+        $outRemark = ($card['remark'] ?: $cardKey);
         $pdo->prepare("UPDATE apis SET status = 1, bound_card_id = ?, used_time = ?, remark = ? WHERE id = ?")
-            ->execute([$card['id'], $now, ($card['remark'] ?: $cardKey), $api['id']]);
+            ->execute([$card['id'], $now, $outRemark, $api['id']]);
 
         $pdo->commit();
 
-        writeLog($pdo, $cardKey, 'success', '兑换成功');
+        $renamed = false;
+        try {
+            $renamed = renameTgFolderByApi($api['api_link'], $outRemark);
+        } catch (Throwable $ignore) {
+            $renamed = false;
+        }
+        writeLog($pdo, $cardKey, 'success', $renamed ? '兑换成功，已关联文件夹' : '兑换成功');
 
         echo json_encode([
             'code' => 1,

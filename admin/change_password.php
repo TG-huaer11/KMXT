@@ -48,13 +48,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     </style>
 </head>
 <body>
-<div class="header">
-    <div>修改密码</div>
-    <div>
-        <a href="index.php">首页</a>
-        <a href="logout.php">退出</a>
-    </div>
-</div>
+<?php adminHeader('修改密码'); ?>
 <div class="container">
     <h2>修改管理员密码</h2>
     <?php if ($message): ?><div class="msg"><?= $message ?></div><?php endif; ?>

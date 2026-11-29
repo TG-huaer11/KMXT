@@ -60,6 +60,7 @@ $otpauth = $pendingSecret !== ''
     </style>
 </head>
 <body>
+<?php adminHeader('绑定谷歌验证器'); ?>
 <div class="box">
     <h2>绑定谷歌验证器</h2>
     <?php if ($message): ?><p style="color:green"><?= htmlspecialchars($message) ?></p><?php endif; ?>

@@ -144,22 +144,7 @@ $queryString = http_build_query($queryParams);
     </style>
 </head>
 <body>
-<div class="header">
-    <div>API 管理</div>
-    <div>
-        <a href="index.php">首页</a>
-        <a href="cards.php">卡密管理</a>
-        <a href="logs.php">日志</a>
-        <a href="change_password.php">修改密码</a>
-        <a href="chat.php">
-             客服聊天
-            <?php if ($unreadChat > 0): ?>
-            <span class="chat-dot"></span>
-            <?php endif; ?>
-        </a>
-        <a href="logout.php">退出</a>
-    </div>
-</div>
+<?php adminHeader('API 管理'); ?>
 <div class="container">
     <?php if ($message): ?><div class="msg"><?= htmlspecialchars($message) ?></div><?php endif; ?>
 

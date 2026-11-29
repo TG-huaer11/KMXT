@@ -105,25 +105,7 @@ foreach ($stockList as $item) {
     </style>
 </head>
 <body>
-<div class="header">
-    <div>API 卡密管理系统</div>
-    <div>
-        <a href="index.php">首页</a>
-        <a href="cards.php">卡密管理</a>
-        <a href="apis.php">API管理</a>
-        <a href="logs.php">兑换日志</a>
-        <a href="chat.php">
-             客服聊天
-            <?php if ($unreadChat > 0): ?>
-            <span class="chat-dot"></span>
-            <?php endif; ?>
-        </a>
-        <a href="settings.php">系统设置</a>
-        <a href="change_password.php">修改密码</a>
-        <a href="bind_google.php">谷歌验证器</a>
-        <a href="logout.php">退出</a>
-    </div>
-</div>
+<?php adminHeader('API 卡密管理系统'); ?>
 <div class="container">
 
     <!-- 今日数据 -->
@@ -186,6 +168,7 @@ foreach ($stockList as $item) {
     <div class="menu">
         <a href="cards.php">卡密管理</a>
         <a href="apis.php">API 管理</a>
+        <a href="folders.php">文件夹</a>
         <a href="logs.php">查看日志</a>
         <a href="settings.php">修改设置</a>
         <a href="change_password.php">修改密码</a>

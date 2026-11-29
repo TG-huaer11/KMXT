@@ -179,3 +179,155 @@ function deleteChatImage($relative) {
     }
     @unlink($full);
 }
+
+function tgFoldersDir() {
+    $dir = __DIR__ . '/uploads/tg';
+    if (!is_dir($dir)) {
+        mkdir($dir, 0755, true);
+    }
+    return $dir;
+}
+
+function tgFolderPathOk($path, $base) {
+    $realBase = realpath($base);
+    $real = realpath($path);
+    if (!$realBase || !$real) {
+        return false;
+    }
+    $prefix = $realBase . DIRECTORY_SEPARATOR;
+    return $real === $realBase || strpos($real, $prefix) === 0;
+}
+
+function listTgFolders() {
+    $base = tgFoldersDir();
+    $items = [];
+    foreach (scandir($base) ?: [] as $name) {
+        if ($name === '.' || $name === '..') {
+            continue;
+        }
+        $path = $base . DIRECTORY_SEPARATOR . $name;
+        if (!is_dir($path) || !tgFolderPathOk($path, $base)) {
+            continue;
+        }
+        $count = 0;
+        $size = 0;
+        $it = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::SELF_FIRST
+        );
+        foreach ($it as $file) {
+            if ($file->isFile()) {
+                $count++;
+                $size += $file->getSize();
+            }
+        }
+        $items[] = [
+            'name' => $name,
+            'files' => $count,
+            'size' => $size,
+            'mtime' => filemtime($path) ?: 0,
+        ];
+    }
+    usort($items, function ($a, $b) {
+        return $b['mtime'] <=> $a['mtime'];
+    });
+    return $items;
+}
+
+function deleteTgFolder($name) {
+    $base = tgFoldersDir();
+    $name = str_replace(["\0", '/', '\\'], '', (string)$name);
+    if ($name === '' || $name === '.' || $name === '..') {
+        return false;
+    }
+    $path = $base . DIRECTORY_SEPARATOR . $name;
+    if (!is_dir($path) || !tgFolderPathOk($path, $base)) {
+        return false;
+    }
+    $it = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::CHILD_FIRST
+    );
+    foreach ($it as $file) {
+        if ($file->isDir()) {
+            @rmdir($file->getPathname());
+        } else {
+            @unlink($file->getPathname());
+        }
+    }
+    return @rmdir($path);
+}
+
+function renameTgFolderByApi($apiLink, $remark) {
+    $apiLink = trim((string)$apiLink);
+    if (!preg_match('/^(\d+)/', $apiLink, $m)) {
+        return false;
+    }
+    $id = $m[1];
+    $base = tgFoldersDir();
+    $src = $base . DIRECTORY_SEPARATOR . $id;
+    if (!is_dir($src) || !tgFolderPathOk($src, $base)) {
+        return false;
+    }
+    $safeRemark = preg_replace('/[\/\\\\:*?"<>|\r\n\t]+/u', ' ', (string)$remark);
+    $safeRemark = trim(preg_replace('/\s+/u', ' ', $safeRemark));
+    if ($safeRemark === '') {
+        $safeRemark = '已出库';
+    }
+    if (function_exists('mb_substr') && mb_strlen($safeRemark) > 80) {
+        $safeRemark = mb_substr($safeRemark, 0, 80);
+    }
+    $newName = $safeRemark . ' ' . $id;
+    $dest = $base . DIRECTORY_SEPARATOR . $newName;
+    if (file_exists($dest)) {
+        $dest = $base . DIRECTORY_SEPARATOR . $newName . ' ' . date('His');
+    }
+    return @rename($src, $dest);
+}
+
+function adminHeader($title) {
+    global $pdo;
+    static $cssDone = false;
+    $unread = 0;
+    try {
+        $unread = (int)$pdo->query("SELECT COUNT(*) FROM chat_messages WHERE from_type = 0 AND is_read = 0")->fetchColumn();
+    } catch (Exception $e) {
+    }
+    $current = basename($_SERVER['SCRIPT_NAME'] ?? '');
+    $items = [
+        'index.php' => '首页',
+        'cards.php' => '卡密管理',
+        'apis.php' => 'API管理',
+        'folders.php' => '文件夹',
+        'logs.php' => '兑换日志',
+        'chat.php' => '客服聊天',
+        'settings.php' => '系统设置',
+        'change_password.php' => '修改密码',
+        'bind_google.php' => '谷歌验证器',
+    ];
+    if (!$cssDone) {
+        echo '<style>
+        .admin-header{position:sticky;top:0;z-index:40;background:#001529;color:#fff;padding:12px 20px;display:flex;justify-content:space-between;align-items:center;gap:16px}
+        .admin-title{font-size:16px;white-space:nowrap}
+        .admin-nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end}
+        .admin-nav a{color:#fff;text-decoration:none;margin-left:6px;font-size:14px;padding:6px 10px;border-radius:4px}
+        .admin-nav a:hover{background:rgba(255,255,255,.12)}
+        .admin-nav a.active{background:#1890ff}
+        .admin-nav .chat-dot{display:inline-block;width:8px;height:8px;background:#ff4d4f;border-radius:50%;margin-left:5px;vertical-align:middle}
+        </style>';
+        $cssDone = true;
+    }
+    echo '<div class="header admin-header">';
+    echo '<div class="admin-title">' . htmlspecialchars($title) . '</div>';
+    echo '<div class="admin-nav">';
+    foreach ($items as $href => $label) {
+        $active = $current === $href ? ' class="active"' : '';
+        echo '<a href="' . $href . '"' . $active . '>' . $label;
+        if ($href === 'chat.php' && $unread > 0) {
+            echo '<span class="chat-dot"></span>';
+        }
+        echo '</a>';
+    }
+    echo '<a href="logout.php">退出</a>';
+    echo '</div></div>';
+}
