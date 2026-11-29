@@ -39,23 +39,26 @@ if (isset($_GET['export'])) {
 }
 
 // 单个禁用
-if (isset($_GET['disable'])) {
-    $pdo->prepare("UPDATE cards SET status = 2 WHERE id = ? AND status = 0")->execute([(int)$_GET['disable']]);
-    header("Location: cards.php?msg=" . urlencode('卡密已禁用') . "&page=" . ($_GET['page'] ?? 1));
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'disable') {
+    checkCsrf();
+    $pdo->prepare("UPDATE cards SET status = 2 WHERE id = ? AND status IN (0, 1)")->execute([(int)$_POST['id']]);
+    header("Location: cards.php?msg=" . urlencode('卡密已禁用') . "&page=" . (int)($_POST['page'] ?? 1));
     exit;
 }
 
-// 单个启用（把已禁用改回未使用）
-if (isset($_GET['enable'])) {
-    $pdo->prepare("UPDATE cards SET status = 0 WHERE id = ? AND status = 2")->execute([(int)$_GET['enable']]);
-    header("Location: cards.php?msg=" . urlencode('卡密已启用') . "&page=" . ($_GET['page'] ?? 1));
+// 单个启用：只允许从未兑换过的卡密
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'enable') {
+    checkCsrf();
+    $pdo->prepare("UPDATE cards SET status = 0 WHERE id = ? AND status = 2 AND used_api_id IS NULL")->execute([(int)$_POST['id']]);
+    header("Location: cards.php?msg=" . urlencode('卡密已启用') . "&page=" . (int)($_POST['page'] ?? 1));
     exit;
 }
 
 // 删除
-if (isset($_GET['delete'])) {
-    $pdo->prepare("DELETE FROM cards WHERE id = ? AND status = 0")->execute([(int)$_GET['delete']]);
-    header("Location: cards.php?msg=" . urlencode('删除成功') . "&page=" . ($_GET['page'] ?? 1));
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delete') {
+    checkCsrf();
+    $pdo->prepare("DELETE FROM cards WHERE id = ? AND status = 0")->execute([(int)$_POST['id']]);
+    header("Location: cards.php?msg=" . urlencode('删除成功') . "&page=" . (int)($_POST['page'] ?? 1));
     exit;
 }
 
@@ -110,7 +113,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'batch
 // 批量启用
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'batch_enable') {
     checkCsrf();
-    $where = "status = 2";
+    $where = "status = 2 AND used_api_id IS NULL";
     $params = [];
     if (!empty($_POST['country'])) { $where .= " AND country = ?"; $params[] = trim($_POST['country']); }
     if (!empty($_POST['year'])) { $where .= " AND year = ?"; $params[] = trim($_POST['year']); }
@@ -224,7 +227,7 @@ $queryString = http_build_query($queryParams);
             <button type="submit" class="btn-warning">批量禁用</button>
         </form>
 
-        <form method="post" style="display:inline-block;" onsubmit="return confirm('确定批量启用符合条件的已禁用卡密吗？')">
+        <form method="post" style="display:inline-block;" onsubmit="return confirm('只启用从未兑换过的已禁用卡密。已兑换后封禁的不会恢复。确定继续？')">
             <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
             <input type="hidden" name="action" value="batch_enable">
             <input type="text" name="country" placeholder="国家" style="width:110px">
@@ -291,11 +294,33 @@ $queryString = http_build_query($queryParams);
                     <td><?= $c['created_at'] ?></td>
                     <td><?= $c['used_time'] ?: '-' ?></td>
                     <td>
-                        <?php if ($c['status'] == 0): ?>
-                            <a class="btn btn-warning" href="?disable=<?= $c['id'] ?>&page=<?= $page ?>" onclick="return confirm('确定禁用？')">禁用</a>
-                            <a class="btn btn-danger" href="?delete=<?= $c['id'] ?>&page=<?= $page ?>" onclick="return confirm('确定删除？')">删除</a>
+                        <?php if ($c['status'] == 0 || $c['status'] == 1): ?>
+                            <form method="post" style="display:inline" onsubmit="return confirm('确定禁用此卡密？禁用后不可再兑换/查看。')">
+                                <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
+                                <input type="hidden" name="action" value="disable">
+                                <input type="hidden" name="id" value="<?= $c['id'] ?>">
+                                <input type="hidden" name="page" value="<?= $page ?>">
+                                <button type="submit" class="btn btn-warning">禁用</button>
+                            </form>
+                            <?php if ($c['status'] == 0): ?>
+                            <form method="post" style="display:inline" onsubmit="return confirm('确定删除？')">
+                                <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
+                                <input type="hidden" name="action" value="delete">
+                                <input type="hidden" name="id" value="<?= $c['id'] ?>">
+                                <input type="hidden" name="page" value="<?= $page ?>">
+                                <button type="submit" class="btn btn-danger">删除</button>
+                            </form>
+                            <?php endif; ?>
+                        <?php elseif ($c['status'] == 2 && empty($c['used_api_id'])): ?>
+                            <form method="post" style="display:inline" onsubmit="return confirm('确定启用这个未使用卡密吗？')">
+                                <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
+                                <input type="hidden" name="action" value="enable">
+                                <input type="hidden" name="id" value="<?= $c['id'] ?>">
+                                <input type="hidden" name="page" value="<?= $page ?>">
+                                <button type="submit" class="btn btn-success">启用</button>
+                            </form>
                         <?php elseif ($c['status'] == 2): ?>
-                            <a class="btn btn-success" href="?enable=<?= $c['id'] ?>&page=<?= $page ?>" onclick="return confirm('确定启用这个卡密吗？')">启用</a>
+                            <span style="color:#999">已封禁（已兑换过）</span>
                         <?php endif; ?>
                     </td>
                 </tr>

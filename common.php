@@ -6,12 +6,27 @@ require_once __DIR__ . '/GoogleAuthenticator.php';
 date_default_timezone_set('Asia/Shanghai');
 
 // Session 加固
-ini_set('session.cookie_httponly', 1);
 ini_set('session.use_strict_mode', 1);
-if (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') {
-    ini_set('session.cookie_secure', 1);
+$https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+    || (($_SERVER['SERVER_PORT'] ?? '') == 443);
+if (PHP_VERSION_ID >= 70300) {
+    session_set_cookie_params([
+        'lifetime' => 0,
+        'path' => '/',
+        'secure' => $https,
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+} else {
+    ini_set('session.cookie_httponly', 1);
+    ini_set('session.cookie_secure', $https ? '1' : '0');
+    session_set_cookie_params(0, '/; samesite=Lax', '', $https, true);
 }
 session_start();
+
+header('X-Frame-Options: SAMEORIGIN');
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: same-origin');
 
 try {
     $pdo = new PDO(
@@ -57,7 +72,19 @@ function jsonResponse($data) {
 }
 
 function getClientIP() {
-    return $_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+    $remote = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+    // 只在本机反代时采信转发头，避免客户端伪造 X-Forwarded-For 绕过限流
+    $trusted = ['127.0.0.1', '::1'];
+    if (in_array($remote, $trusted, true)) {
+        $forwarded = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '';
+        if ($forwarded !== '') {
+            $ip = trim(explode(',', $forwarded)[0]);
+            if (filter_var($ip, FILTER_VALIDATE_IP)) {
+                return $ip;
+            }
+        }
+    }
+    return $remote;
 }
 
 function checkRateLimit($pdo) {
@@ -65,6 +92,12 @@ function checkRateLimit($pdo) {
     $stmt = $pdo->prepare("SELECT COUNT(*) FROM logs WHERE ip = ? AND created_at > DATE_SUB(NOW(), INTERVAL ? SECOND)");
     $stmt->execute([$ip, RATE_LIMIT_SECONDS]);
     return $stmt->fetchColumn() < RATE_LIMIT_COUNT;
+}
+
+function checkActionRate($pdo, $result, $max, $seconds) {
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM logs WHERE ip = ? AND result = ? AND created_at > DATE_SUB(NOW(), INTERVAL ? SECOND)");
+    $stmt->execute([getClientIP(), $result, $seconds]);
+    return (int)$stmt->fetchColumn() < $max;
 }
 
 function writeLog($pdo, $cardKey, $result, $message = '') {
@@ -84,4 +117,65 @@ function checkCsrf() {
     if (!$token || !hash_equals($_SESSION['csrf_token'] ?? '', $token)) {
         die('CSRF 验证失败');
     }
+}
+
+function saveChatImage(array $file) {
+    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        return null;
+    }
+    if (!is_uploaded_file($file['tmp_name'] ?? '')) {
+        return null;
+    }
+    $size = (int)($file['size'] ?? 0);
+    if ($size < 1 || $size > 5 * 1024 * 1024) {
+        return null;
+    }
+
+    $ext = null;
+    $info = @getimagesize($file['tmp_name']);
+    $map = [
+        IMAGETYPE_JPEG => 'jpg',
+        IMAGETYPE_PNG => 'png',
+        IMAGETYPE_GIF => 'gif',
+    ];
+    if (defined('IMAGETYPE_WEBP')) {
+        $map[IMAGETYPE_WEBP] = 'webp';
+    }
+    if (is_array($info) && isset($map[$info[2] ?? 0])) {
+        $ext = $map[$info[2]];
+    }
+    if (!$ext) {
+        return null;
+    }
+
+    $dir = __DIR__ . '/uploads/chat';
+    if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
+        return null;
+    }
+    $name = date('YmdHis') . '_' . bin2hex(random_bytes(8)) . '.' . $ext;
+    if (!move_uploaded_file($file['tmp_name'], $dir . '/' . $name)) {
+        return null;
+    }
+    @chmod($dir . '/' . $name, 0644);
+    return 'uploads/chat/' . $name;
+}
+
+function deleteChatImage($relative) {
+    $relative = str_replace('\\', '/', (string)$relative);
+    if ($relative === '' || strpos($relative, "\0") !== false || strpos($relative, '..') !== false) {
+        return;
+    }
+    if (!preg_match('#^uploads/chat/[A-Za-z0-9._\-]+$#', $relative)) {
+        return;
+    }
+    $base = realpath(__DIR__ . '/uploads/chat');
+    $full = realpath(__DIR__ . '/' . $relative);
+    if (!$base || !$full || !is_file($full)) {
+        return;
+    }
+    $prefix = $base . DIRECTORY_SEPARATOR;
+    if (strpos($full, $prefix) !== 0) {
+        return;
+    }
+    @unlink($full);
 }

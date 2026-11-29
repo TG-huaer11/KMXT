@@ -18,6 +18,17 @@ $todayCardRedeem = $pdo->query("SELECT COUNT(*) FROM cards WHERE DATE(used_time)
 $todayApiOut     = $pdo->query("SELECT COUNT(*) FROM apis WHERE DATE(used_time) = '$today'")->fetchColumn();
 $todayViews      = $pdo->query("SELECT COUNT(*) FROM logs WHERE DATE(created_at) = '$today' AND result = 'success'")->fetchColumn();
 
+// 今日补卡数量（当日成功兑换日志中，关联API备注含有“补卡”）
+$todayBuKa = $pdo->query("
+    SELECT COUNT(*) 
+    FROM logs l
+    LEFT JOIN cards c ON l.card_key = c.card_key
+    LEFT JOIN apis a ON c.used_api_id = a.id
+    WHERE DATE(l.created_at) = '$today'
+      AND l.result = 'success'
+      AND a.remark LIKE '%补卡%'
+")->fetchColumn();
+
 // 库存预警阈值
 $threshold = (int)($pdo->query("SELECT value FROM settings WHERE name = 'stock_warning_threshold'")->fetchColumn() ?: 5);
 
@@ -121,6 +132,7 @@ foreach ($stockList as $item) {
         <span class="today-item">今日卡密兑换：<strong><?= $todayCardRedeem ?></strong> 次</span>
         <span class="today-item">今日API出库：<strong><?= $todayApiOut ?></strong> 条</span>
         <span class="today-item">今日总查看：<strong><?= $todayViews ?></strong> 次</span>
+        <span class="today-item">今日补卡：<strong><?= $todayBuKa ?></strong> 条</span>
     </div>
 
     <!-- 总体统计 -->

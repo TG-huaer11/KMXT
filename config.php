@@ -1,4 +1,8 @@
 <?php
+if (basename($_SERVER['SCRIPT_FILENAME'] ?? '') === 'config.php') {
+    http_response_code(404);
+    exit;
+}
 define('DB_HOST', 'localhost');
 define('DB_NAME', 'kmxt');
 define('DB_USER', '数据库用户名');

@@ -49,6 +49,7 @@ $sql = "SELECT
             c.used_api_id,
             a.api_link,
             a.remark AS api_remark,
+            a.inbound_time AS api_inbound_time,
             a.used_time AS api_used_time
         FROM logs l
         LEFT JOIN cards c ON l.card_key = c.card_key
@@ -163,6 +164,7 @@ $logs = $stmt->fetchAll();
                             <th>卡密备注</th>
                             <th>API备注</th>
                             <th>API链接</th>
+                            <th>API入库时间</th>
                             <th>API出库时间</th>
                             <th>结果</th>
                             <th>消息</th>
@@ -181,14 +183,16 @@ $logs = $stmt->fetchAll();
                                 <td class="remark"><?= htmlspecialchars($log['api_remark'] ?? '-') ?></td>
                                 <td>
                                     <?php if (!empty($log['api_link'])): ?>
-                                        <div class="api-link" title="<?= htmlspecialchars($log['api_link']) ?>" 
-                                             onclick="copyText('<?= htmlspecialchars(addslashes($log['api_link'])) ?>')">
+                                        <div class="api-link" title="<?= htmlspecialchars($log['api_link'], ENT_QUOTES) ?>"
+                                             data-api="<?= htmlspecialchars($log['api_link'], ENT_QUOTES) ?>"
+                                             onclick="copyText(this.dataset.api)">
                                             <?= htmlspecialchars(mb_substr($log['api_link'], 0, 30)) ?><?= mb_strlen($log['api_link']) > 30 ? '...' : '' ?>
                                         </div>
                                     <?php else: ?>
                                         -
                                     <?php endif; ?>
                                 </td>
+                                <td><?= $log['api_inbound_time'] ?? '-' ?></td>
                                 <td><?= $log['api_used_time'] ?? '-' ?></td>
                                 <td class="<?= strpos($log['result'], 'success') !== false ? 'result-success' : 'result-fail' ?>">
                                     <?= htmlspecialchars($log['result']) ?>

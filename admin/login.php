@@ -13,54 +13,54 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $password = $_POST['password'] ?? '';
     $googleCode = trim($_POST['google_code'] ?? '');
 
-    $stmt = $pdo->prepare("SELECT * FROM admin WHERE username = ?");
-    $stmt->execute([$username]);
-    $admin = $stmt->fetch();
+    if (!checkActionRate($pdo, 'login_fail', 20, 600)) {
+        $error = '尝试过于频繁，请 10 分钟后再试';
+    } else {
+        $stmt = $pdo->prepare("SELECT * FROM admin WHERE username = ?");
+        $stmt->execute([$username]);
+        $admin = $stmt->fetch();
 
-    if ($admin) {
-        // 检查是否被锁定
-        if ($admin['lock_until'] && strtotime($admin['lock_until']) > time()) {
+        if ($admin && $admin['lock_until'] && strtotime($admin['lock_until']) > time()) {
             $error = '账号已被锁定，请稍后再试（锁定至 ' . $admin['lock_until'] . '）';
-        } elseif (password_verify($password, $admin['password'])) {
-            // 密码正确
+        } elseif ($admin && password_verify($password, $admin['password'])) {
+            $gaOk = true;
             if (!empty($admin['google_secret'])) {
                 $ga = new GoogleAuthenticator();
-                if (!$ga->verifyCode($admin['google_secret'], $googleCode)) {
-                    $error = '谷歌验证码错误';
-                    // 失败次数+1
-                    $pdo->prepare("UPDATE admin SET login_fail = login_fail + 1 WHERE id = ?")->execute([$admin['id']]);
-                } else {
-                    // 登录成功，清空失败次数
-                    $pdo->prepare("UPDATE admin SET login_fail = 0, lock_until = NULL WHERE id = ?")->execute([$admin['id']]);
-                    $_SESSION[ADMIN_SESSION] = true;
-                    $_SESSION['admin_id'] = $admin['id'];
-                    header('Location: index.php');
-                    exit;
-                }
-            } else {
-                // 未绑定谷歌，直接登录并跳转绑定
+                $gaOk = $ga->verifyCode($admin['google_secret'], $googleCode);
+            }
+            if ($gaOk) {
                 $pdo->prepare("UPDATE admin SET login_fail = 0, lock_until = NULL WHERE id = ?")->execute([$admin['id']]);
+                session_regenerate_id(true);
                 $_SESSION[ADMIN_SESSION] = true;
                 $_SESSION['admin_id'] = $admin['id'];
-                header('Location: bind_google.php');
+                unset($_SESSION['csrf_token']);
+                header('Location: ' . (empty($admin['google_secret']) ? 'bind_google.php' : 'index.php'));
                 exit;
             }
+            writeLog($pdo, 'LOGIN', 'login_fail', '验证码错误');
+            $error = adminLoginFail($pdo, $admin, '用户名、密码或验证码错误');
         } else {
-            // 密码错误
-            $fail = $admin['login_fail'] + 1;
-            if ($fail >= LOGIN_FAIL_MAX) {
-                $lockUntil = date('Y-m-d H:i:s', time() + LOGIN_LOCK_MINUTES * 60);
-                $pdo->prepare("UPDATE admin SET login_fail = ?, lock_until = ? WHERE id = ?")
-                    ->execute([$fail, $lockUntil, $admin['id']]);
-                $error = '密码错误次数过多，账号已锁定 ' . LOGIN_LOCK_MINUTES . ' 分钟';
+            if ($admin) {
+                writeLog($pdo, 'LOGIN', 'login_fail', '密码错误');
+                $error = adminLoginFail($pdo, $admin, '用户名、密码或验证码错误');
             } else {
-                $pdo->prepare("UPDATE admin SET login_fail = ? WHERE id = ?")->execute([$fail, $admin['id']]);
-                $error = '用户名或密码错误（还可尝试 ' . (LOGIN_FAIL_MAX - $fail) . ' 次）';
+                writeLog($pdo, 'LOGIN', 'login_fail', '用户不存在');
+                $error = '用户名、密码或验证码错误';
             }
         }
-    } else {
-        $error = '用户名或密码错误';
     }
+}
+
+function adminLoginFail($pdo, $admin, $normalMsg) {
+    $fail = (int)$admin['login_fail'] + 1;
+    if ($fail >= LOGIN_FAIL_MAX) {
+        $lockUntil = date('Y-m-d H:i:s', time() + LOGIN_LOCK_MINUTES * 60);
+        $pdo->prepare("UPDATE admin SET login_fail = ?, lock_until = ? WHERE id = ?")
+            ->execute([$fail, $lockUntil, $admin['id']]);
+        return '错误次数过多，账号已锁定 ' . LOGIN_LOCK_MINUTES . ' 分钟';
+    }
+    $pdo->prepare("UPDATE admin SET login_fail = ? WHERE id = ?")->execute([$fail, $admin['id']]);
+    return $normalMsg . '（还可尝试 ' . (LOGIN_FAIL_MAX - $fail) . ' 次）';
 }
 ?>
 <!DOCTYPE html>

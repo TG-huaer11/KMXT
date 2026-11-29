@@ -31,9 +31,10 @@ if (isset($_GET['export'])) {
 }
 
 // 删除
-if (isset($_GET['delete'])) {
-    $pdo->prepare("DELETE FROM apis WHERE id = ? AND status = 0")->execute([(int)$_GET['delete']]);
-    header("Location: apis.php?msg=" . urlencode('删除成功') . "&page=" . ($_GET['page'] ?? 1));
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delete') {
+    checkCsrf();
+    $pdo->prepare("DELETE FROM apis WHERE id = ? AND status = 0")->execute([(int)$_POST['id']]);
+    header("Location: apis.php?msg=" . urlencode('删除成功') . "&page=" . (int)($_POST['page'] ?? 1));
     exit;
 }
 
@@ -225,7 +226,7 @@ $queryString = http_build_query($queryParams);
                     </td>
                     <td>
                         <span style="color:#999"><?= htmlspecialchars(mb_substr($a['api_link'], 0, 18)) ?>...</span>
-                        <button type="button" class="btn btn-view" onclick="showApi(<?= $a['id'] ?>, `<?= htmlspecialchars(addslashes($a['api_link'])) ?>`)">查看/复制</button>
+                        <button type="button" class="btn btn-view" data-id="<?= (int)$a['id'] ?>" data-api="<?= htmlspecialchars($a['api_link'], ENT_QUOTES) ?>" onclick="showApi(this.dataset.id, this.dataset.api)">查看/复制</button>
                     </td>
                     <td>
                         <form method="post" style="display:inline">
@@ -242,7 +243,13 @@ $queryString = http_build_query($queryParams);
                     <td><?= $a['used_time'] ?: '-' ?></td>
                     <td>
                         <?php if (!$a['status']): ?>
-                            <a class="btn btn-danger" href="?delete=<?= $a['id'] ?>&page=<?= $page ?>" onclick="return confirm('确定删除？')">删除</a>
+                            <form method="post" style="display:inline" onsubmit="return confirm('确定删除？')">
+                                <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
+                                <input type="hidden" name="action" value="delete">
+                                <input type="hidden" name="id" value="<?= $a['id'] ?>">
+                                <input type="hidden" name="page" value="<?= $page ?>">
+                                <button type="submit" class="btn btn-danger">删除</button>
+                            </form>
                         <?php endif; ?>
                     </td>
                 </tr>

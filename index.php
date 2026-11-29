@@ -48,16 +48,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['card_key'])) {
         $card = $stmt->fetch(PDO::FETCH_ASSOC);
 
         if (!$card) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
             writeLog($pdo, $cardKey, 'not_found', '卡密不存在');
             throw new Exception('CARD_NOT_FOUND');
         }
 
         if ($card['status'] == 2) {
-            throw new Exception('该卡密已被禁用');
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            writeLog($pdo, $cardKey, 'banned', '卡密已被封禁，禁止兑换/查看');
+            throw new Exception('CARD_BANNED');
         }
 
         // 已使用且查看次数达到上限
         if ($card['status'] == 1 && intval($card['view_count']) >= 3) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
             writeLog($pdo, $cardKey, 'view_limit', '达到查看上限');
             throw new Exception('VIEW_LIMIT');
         }
@@ -129,13 +139,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['card_key'])) {
         $msg = $e->getMessage();
         $titleMap = [
             'CARD_NOT_FOUND' => '卡密不存在',
+            'CARD_BANNED'    => '该卡密已被封禁，无法兑换或查看',
             'OUT_OF_STOCK'   => '暂时缺货',
-            'VIEW_LIMIT'     => '已达到最大查看次数（3次）'
+            'VIEW_LIMIT'     => '已达到最大查看次数（3次）',
+            '请输入卡密' => '请输入卡密',
+            '卡密长度不正确' => '卡密长度不正确',
+            '卡密格式错误，只能包含数字和字母' => '卡密格式错误，只能包含数字和字母',
+            '操作过于频繁，请稍后再试' => '操作过于频繁，请稍后再试',
         ];
 
         echo json_encode([
             'code'   => 0,
-            'msg'    => $titleMap[$msg] ?? $msg,
+            'msg'    => $titleMap[$msg] ?? '系统繁忙，请稍后再试',
             'notice' => $customNotice ?? '当前无法处理，请联系客服。'
         ], JSON_UNESCAPED_UNICODE);
         exit;
@@ -301,22 +316,46 @@ function showResult(success, msg, data, notice) {
     const resultDiv = document.getElementById('result');
     resultDiv.style.display = 'block';
     resultDiv.className = 'result ' + (success ? 'success' : 'error');
+    resultDiv.textContent = '';
 
-    if (success) {
-        resultDiv.innerHTML = `
-            <div class="result-title">✅ ${msg}</div>
-            <div class="info-row"><strong>国家：</strong>${data.country}</div>
-            <div class="info-row"><strong>年份：</strong>${data.year}</div>
-            <div class="info-row"><strong>查看次数：</strong>${data.view} / ${data.max_view}</div>
-            <div class="api-box" id="apiContent">${data.api}</div>
-            <button class="copy-btn" onclick="copyApi()">复制 API</button>
-        `;
-    } else {
-        let html = `<div class="result-title">❌ ${msg}</div>`;
-        if (notice) {
-            html += `<div class="notice">${notice.replace(/\n/g, '<br>')}</div>`;
-        }
-        resultDiv.innerHTML = html;
+    const title = document.createElement('div');
+    title.className = 'result-title';
+    title.textContent = (success ? '✅ ' : '❌ ') + (msg || '');
+    resultDiv.appendChild(title);
+
+    if (success && data) {
+        [
+            ['国家：', data.country],
+            ['年份：', data.year],
+            ['查看次数：', (data.view ?? '') + ' / ' + (data.max_view ?? '')]
+        ].forEach(function(pair) {
+            const row = document.createElement('div');
+            row.className = 'info-row';
+            const strong = document.createElement('strong');
+            strong.textContent = pair[0];
+            row.appendChild(strong);
+            row.appendChild(document.createTextNode(pair[1] == null ? '' : String(pair[1])));
+            resultDiv.appendChild(row);
+        });
+
+        const api = document.createElement('div');
+        api.className = 'api-box';
+        api.id = 'apiContent';
+        api.textContent = data.api || '';
+        resultDiv.appendChild(api);
+
+        const btn = document.createElement('button');
+        btn.className = 'copy-btn';
+        btn.type = 'button';
+        btn.textContent = '复制 API';
+        btn.onclick = copyApi;
+        resultDiv.appendChild(btn);
+    } else if (notice) {
+        const n = document.createElement('div');
+        n.className = 'notice';
+        n.style.whiteSpace = 'pre-wrap';
+        n.textContent = notice;
+        resultDiv.appendChild(n);
     }
 }
 

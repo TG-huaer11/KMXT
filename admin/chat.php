@@ -6,19 +6,17 @@ $currentCard = trim($_GET['card'] ?? '');
 $unreadChat = $pdo->query("SELECT COUNT(*) FROM chat_messages WHERE from_type = 0 AND is_read = 0")->fetchColumn();
 
 // ===================== 清除会话记录 =====================
-if (isset($_GET['clear']) && $currentCard) {
-    // 删除服务器上的图片文件
-    $stmt = $pdo->prepare("SELECT image FROM chat_messages WHERE card_key = ? AND image IS NOT NULL");
-    $stmt->execute([$currentCard]);
-    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $img) {
-        $file = __DIR__ . '/../' . $img;
-        if ($img && is_file($file)) {
-            @unlink($file);
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'clear') {
+    checkCsrf();
+    $clearCard = trim($_POST['card_key'] ?? '');
+    if ($clearCard !== '') {
+        $stmt = $pdo->prepare("SELECT image FROM chat_messages WHERE card_key = ? AND image IS NOT NULL");
+        $stmt->execute([$clearCard]);
+        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $img) {
+            deleteChatImage($img);
         }
+        $pdo->prepare("DELETE FROM chat_messages WHERE card_key = ?")->execute([$clearCard]);
     }
-    // 删除数据库记录
-    $pdo->prepare("DELETE FROM chat_messages WHERE card_key = ?")->execute([$currentCard]);
-    
     header('Location: chat.php?msg=cleared');
     exit;
 }
@@ -31,17 +29,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'reply
     $imagePath = null;
 
     if (!empty($_FILES['image']['name'])) {
-        $file = $_FILES['image'];
-        $allow = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-        if (in_array($file['type'], $allow) && $file['size'] < 5 * 1024 * 1024) {
-            $ext = pathinfo($file['name'], PATHINFO_EXTENSION);
-            $newName = date('YmdHis') . '_' . uniqid() . '.' . $ext;
-            $dir = __DIR__ . '/../uploads/chat/';
-            if (!is_dir($dir)) mkdir($dir, 0755, true);
-            if (move_uploaded_file($file['tmp_name'], $dir . $newName)) {
-                $imagePath = 'uploads/chat/' . $newName;
-            }
-        }
+        $imagePath = saveChatImage($_FILES['image']);
     }
 
     if ($content !== '' || $imagePath) {
@@ -186,11 +174,12 @@ if ($currentCard) {
         <?php else: ?>
             <div class="chat-header">
                 <div>当前卡密：<?= htmlspecialchars($currentCard) ?></div>
-                <a href="?card=<?= urlencode($currentCard) ?>&clear=1"
-                   class="clear-btn"
-                   onclick="return confirm('确定要清除此会话的所有聊天记录吗？\n图片文件也会一并删除，此操作不可恢复！');">
-                    清除此会话记录
-                </a>
+                <form method="post" style="display:inline" onsubmit="return confirm('确定要清除此会话的所有聊天记录吗？图片文件也会一并删除，此操作不可恢复！');">
+                    <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
+                    <input type="hidden" name="action" value="clear">
+                    <input type="hidden" name="card_key" value="<?= htmlspecialchars($currentCard) ?>">
+                    <button type="submit" class="clear-btn" style="background:none;border:none;cursor:pointer;padding:0">清除此会话记录</button>
+                </form>
             </div>
 
             <div class="messages" id="messages">

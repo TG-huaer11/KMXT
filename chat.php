@@ -13,18 +13,25 @@ $cardKey = $_SESSION['chat_card_key'] ?? '';
 // 验证卡密
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['card_key'])) {
     $inputKey = trim(strtoupper($_POST['card_key']));
-    $stmt = $pdo->prepare("SELECT * FROM cards WHERE card_key = ?");
-    $stmt->execute([$inputKey]);
-    $card = $stmt->fetch();
-
-    if (!$card) {
-        $error = '卡密不存在';
-    } elseif ($card['status'] == 2) {
-        $error = '该卡密已被禁用';
+    if (!checkRateLimit($pdo)) {
+        $error = '操作过于频繁，请稍后再试';
     } else {
-        $_SESSION['chat_card_key'] = $inputKey;
-        header('Location: chat.php');
-        exit;
+        $stmt = $pdo->prepare("SELECT * FROM cards WHERE card_key = ?");
+        $stmt->execute([$inputKey]);
+        $card = $stmt->fetch();
+
+        if (!$card) {
+            writeLog($pdo, $inputKey, 'chat_fail', '客服验证失败');
+            $error = '卡密不存在';
+        } elseif ($card['status'] == 2) {
+            writeLog($pdo, $inputKey, 'chat_fail', '封禁卡密尝试进入客服');
+            $error = '该卡密已被禁用';
+        } else {
+            session_regenerate_id(true);
+            $_SESSION['chat_card_key'] = $inputKey;
+            header('Location: chat.php');
+            exit;
+        }
     }
 }
 
@@ -35,18 +42,19 @@ if ($isLogged && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '
     $content = trim($_POST['content'] ?? '');
     $imagePath = null;
 
-    if (!empty($_FILES['image']['name'])) {
-        $file = $_FILES['image'];
-        $allow = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-        if (in_array($file['type'], $allow) && $file['size'] < 5 * 1024 * 1024) {
-            $ext = pathinfo($file['name'], PATHINFO_EXTENSION);
-            $newName = date('YmdHis') . '_' . uniqid() . '.' . $ext;
-            $dir = __DIR__ . '/uploads/chat/';
-            if (!is_dir($dir)) mkdir($dir, 0755, true);
-            if (move_uploaded_file($file['tmp_name'], $dir . $newName)) {
-                $imagePath = 'uploads/chat/' . $newName;
-            }
+    $flood = $pdo->prepare("SELECT COUNT(*) FROM chat_messages WHERE card_key = ? AND created_at > DATE_SUB(NOW(), INTERVAL 60 SECOND)");
+    $flood->execute([$cardKey]);
+    if ((int)$flood->fetchColumn() >= 20) {
+        if (!empty($_SERVER['HTTP_X_REQUESTED_WITH'])) {
+            header('HTTP/1.1 429 Too Many Requests');
+            exit('too many');
         }
+        header('Location: chat.php');
+        exit;
+    }
+
+    if (!empty($_FILES['image']['name'])) {
+        $imagePath = saveChatImage($_FILES['image']);
     }
 
     if ($content !== '' || $imagePath) {
