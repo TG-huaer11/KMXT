@@ -260,7 +260,8 @@ function deleteTgFolder($name) {
 
 function renameTgFolderByApi($apiLink, $remark) {
     $apiLink = trim((string)$apiLink);
-    if (!preg_match('/^(\d+)/', $apiLink, $m)) {
+    // 支持 +15313041156|... 或 15313041156|... 等格式，提取前导数字
+    if (!preg_match('/^[+\s]*(\d{4,20})/', $apiLink, $m)) {
         return false;
     }
     $id = $m[1];
