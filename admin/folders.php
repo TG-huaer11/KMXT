@@ -288,6 +288,15 @@ if ($state === 'raw') {
     }));
 }
 $canZip = class_exists('ZipArchive');
+$pageSize = 20;
+$total = count($folders);
+$totalPages = max(1, (int)ceil($total / $pageSize));
+$page = max(1, (int)($_GET['page'] ?? 1));
+if ($page > $totalPages) {
+    $page = $totalPages;
+}
+$pageFolders = array_slice($folders, ($page - 1) * $pageSize, $pageSize);
+$queryBase = ['q' => $q, 'state' => $state];
 ?>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -313,7 +322,9 @@ $canZip = class_exists('ZipArchive');
         .err { padding: 10px; background: #fff2f0; color: #cf1322; margin-bottom: 12px; border-radius: 4px; }
         .tip { color: #888; font-size: 13px; line-height: 1.7; margin-top: 8px; }
         input[type=file] { margin: 12px 0; }
-        .chat-dot { display: inline-block; width: 8px; height: 8px; background: #ff4d4f; border-radius: 50%; margin-left: 5px; }
+        .pager { margin-top: 16px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+        .pager a, .pager span { padding: 6px 10px; border: 1px solid #d9d9d9; border-radius: 4px; text-decoration: none; color: #333; font-size: 13px; }
+        .pager .current { background: #1890ff; color: #fff; border-color: #1890ff; }
     </style>
 </head>
 <body>
@@ -322,9 +333,24 @@ $canZip = class_exists('ZipArchive');
     <?php if ($message): ?><div class="msg"><?= htmlspecialchars($message) ?></div><?php endif; ?>
     <?php if ($error): ?><div class="err"><?= htmlspecialchars($error) ?></div><?php endif; ?>
 
+    <div class="card" id="upload">
+        <h2>上传文件夹</h2>
+        <p class="tip">选择本地文件夹上传。支持一次上传多个账号文件夹：请选择一个包含多个数字账号子文件夹的父目录（或直接选择单个数字账号文件夹）。文件夹名必须是 Telegram 数字账号，例如 <code>7123456789</code>。请用 Chrome 或 Edge。</p>
+        <form id="uploadForm">
+            <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
+            <input type="hidden" name="action" value="upload_folder">
+            <input type="file" id="dirInput" webkitdirectory directory multiple required>
+            <div>
+                <button type="submit" id="uploadBtn">开始上传</button>
+            </div>
+        </form>
+        <p class="tip" id="uploadStatus"></p>
+        <p class="tip">单文件不超过 50MB，每个账号文件夹不超过 200MB / 500 个文件。一次最多 2000 个文件。若上传失败，把 PHP 的 upload_max_filesize 和 post_max_size 调大后重试。</p>
+    </div>
+
     <div class="card" id="list">
         <h2>已上传文件夹</h2>
-        <p class="tip">每个文件夹对应一个 Telegram 数字账号。API 首次出库时，会取链接最前面的数字去匹配文件夹名；匹配到就把文件夹改成「出库备注 原数字名」。上传入口在本页下方。</p>
+        <p class="tip">每个文件夹对应一个 Telegram 数字账号。API 首次出库时，会取链接最前面的数字去匹配文件夹名；匹配到就把文件夹改成「出库备注 原数字名」。超过 <?= $pageSize ?> 个自动分页，全选只作用于当前页。</p>
         <form method="get" class="toolbar">
             <input type="text" name="q" value="<?= htmlspecialchars($q) ?>" placeholder="搜索文件夹名关键词">
             <select name="state">
@@ -334,15 +360,16 @@ $canZip = class_exists('ZipArchive');
             </select>
             <button type="submit">搜索</button>
             <?php if ($q !== '' || $state !== ''): ?><a href="folders.php">清除</a><?php endif; ?>
+            <span style="color:#888">共 <?= $total ?> 个，第 <?= $page ?> / <?= $totalPages ?> 页</span>
         </form>
-        <?php if (!$folders): ?>
+        <?php if (!$pageFolders): ?>
             <p style="margin-top:16px;color:#999">没有匹配的文件夹</p>
         <?php else: ?>
             <form method="post" id="batchForm">
                 <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
                 <input type="hidden" name="action" id="batchAction" value="">
                 <div class="toolbar">
-                    <label><input type="checkbox" id="checkAll"> 全选</label>
+                    <label><input type="checkbox" id="checkAll"> 全选本页</label>
                     <span id="picked">已选 0</span>
                     <?php if ($canZip): ?>
                         <button type="button" class="btn" onclick="runBatch('batch_download')">批量下载</button>
@@ -362,7 +389,7 @@ $canZip = class_exists('ZipArchive');
                         </tr>
                     </thead>
                     <tbody>
-                    <?php foreach ($folders as $f): ?>
+                    <?php foreach ($pageFolders as $f): ?>
                         <?php $isRaw = (bool)preg_match('/^\d+$/', $f['name']); ?>
                         <tr>
                             <td><input type="checkbox" class="row-check" name="names[]" value="<?= htmlspecialchars($f['name'], ENT_QUOTES) ?>"></td>
@@ -381,23 +408,29 @@ $canZip = class_exists('ZipArchive');
                     <?php endforeach; ?>
                     </tbody>
                 </table>
+                <?php if ($totalPages > 1): ?>
+                <div class="pager">
+                    <?php if ($page > 1): ?>
+                        <a href="?<?= http_build_query($queryBase + ['page' => $page - 1]) ?>">上一页</a>
+                    <?php endif; ?>
+                    <?php
+                    $start = max(1, $page - 3);
+                    $end = min($totalPages, $page + 3);
+                    for ($i = $start; $i <= $end; $i++):
+                    ?>
+                        <?php if ($i === $page): ?>
+                            <span class="current"><?= $i ?></span>
+                        <?php else: ?>
+                            <a href="?<?= http_build_query($queryBase + ['page' => $i]) ?>"><?= $i ?></a>
+                        <?php endif; ?>
+                    <?php endfor; ?>
+                    <?php if ($page < $totalPages): ?>
+                        <a href="?<?= http_build_query($queryBase + ['page' => $page + 1]) ?>">下一页</a>
+                    <?php endif; ?>
+                </div>
+                <?php endif; ?>
             </form>
         <?php endif; ?>
-    </div>
-
-    <div class="card" id="upload">
-        <h2>上传文件夹</h2>
-        <p class="tip">选择本地文件夹上传。支持一次上传多个账号文件夹：请选择一个包含多个数字账号子文件夹的父目录（或直接选择单个数字账号文件夹）。文件夹名必须是 Telegram 数字账号，例如 <code>7123456789</code>。请用 Chrome 或 Edge。</p>
-        <form id="uploadForm">
-            <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
-            <input type="hidden" name="action" value="upload_folder">
-            <input type="file" id="dirInput" webkitdirectory directory multiple required>
-            <div>
-                <button type="submit" id="uploadBtn">开始上传</button>
-            </div>
-        </form>
-        <p class="tip" id="uploadStatus"></p>
-        <p class="tip">单文件不超过 50MB，每个账号文件夹不超过 200MB / 500 个文件。一次最多 2000 个文件。若上传失败，把 PHP 的 upload_max_filesize 和 post_max_size 调大后重试。</p>
     </div>
 </div>
 <form method="post" id="oneDelete" style="display:none">
