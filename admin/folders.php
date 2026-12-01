@@ -402,12 +402,11 @@ $queryBase = ['q' => $q, 'state' => $state];
     <div class="card" id="upload">
         <h2>上传文件夹</h2>
         <p class="tip">上传前请先完全退出 Telegram，否则 tdata 里被占用的文件浏览器读不到。支持一次选多个数字账号文件夹，或选包含它们的父目录。已存在的账号会补传缺失文件，不会整夹跳过。选择后会显示浏览器读到的文件数，上传结果会列出失败文件。</p>
-        <form id="uploadForm">
-            <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
-            <input type="hidden" name="action" value="upload_folder">
-            <input type="file" id="dirInput" webkitdirectory directory multiple required>
+        <form id="uploadForm" onsubmit="return false;">
+            <input type="hidden" id="uploadCsrf" value="<?= htmlspecialchars(csrfToken(), ENT_QUOTES) ?>">
+            <input type="file" id="dirInput" webkitdirectory directory multiple>
             <div>
-                <button type="submit" id="uploadBtn">开始上传</button>
+                <button type="button" id="uploadBtn" onclick="startFolderUpload()">开始上传</button>
             </div>
         </form>
         <p class="tip" id="uploadStatus"></p>
@@ -548,6 +547,69 @@ function deleteOne(btn) {
     document.getElementById('oneDeleteName').value = btn.dataset.name;
     document.getElementById('oneDelete').submit();
 }
+function startFolderUpload() {
+    const input = document.getElementById('dirInput');
+    const status = document.getElementById('uploadStatus');
+    const btn = document.getElementById('uploadBtn');
+    const tokenEl = document.getElementById('uploadCsrf');
+    try {
+        if (!input || !input.files || !input.files.length) {
+            status.textContent = '请先选择文件夹';
+            return;
+        }
+        status.textContent = '正在准备 ' + input.files.length + ' 个文件...';
+        let hasValid = false;
+        const paths = [];
+        for (const file of input.files) {
+            const rel = file.webkitRelativePath || file.name;
+            paths.push(rel);
+            const parts = rel.split(/[/\\]/);
+            for (const part of parts) {
+                if (/^\d{4,20}$/.test(part)) {
+                    hasValid = true;
+                    break;
+                }
+            }
+        }
+        if (!hasValid) {
+            status.textContent = '未找到 4-20 位数字的 Telegram 账号文件夹';
+            return;
+        }
+        if (!tokenEl || !tokenEl.value) {
+            status.textContent = '页面缺少验证信息，请刷新后重试';
+            return;
+        }
+        const fd = new FormData();
+        fd.append('csrf_token', tokenEl.value);
+        fd.append('action', 'upload_folder');
+        fd.append('expected_count', String(input.files.length));
+        fd.append('paths_json', JSON.stringify(paths));
+        for (let i = 0; i < input.files.length; i++) {
+            fd.append('files[]', input.files[i], 'part' + i + '.bin');
+        }
+        btn.disabled = true;
+        status.textContent = '正在上传 ' + input.files.length + ' 个文件，请不要关闭页面...';
+        fetch('folders.php', { method: 'POST', body: fd, credentials: 'same-origin' })
+            .then(function (res) { return res.text(); })
+            .then(function (html) {
+                if (!html || html.length < 50) {
+                    btn.disabled = false;
+                    status.textContent = '服务器返回为空，请检查 PHP 上传限制后重试';
+                    return;
+                }
+                document.open();
+                document.write(html);
+                document.close();
+            })
+            .catch(function (err) {
+                btn.disabled = false;
+                status.textContent = '上传失败：' + (err && err.message ? err.message : '请检查网络或 PHP 上传大小限制');
+            });
+    } catch (err) {
+        btn.disabled = false;
+        status.textContent = '无法开始上传：' + (err && err.message ? err.message : '未知错误');
+    }
+}
 document.getElementById('dirInput').addEventListener('change', function () {
     const status = document.getElementById('uploadStatus');
     const n = this.files.length;
@@ -561,55 +623,7 @@ document.getElementById('dirInput').addEventListener('change', function () {
         bytes += file.size;
         names.push(file.webkitRelativePath || file.name);
     }
-    status.textContent = '浏览器读到 ' + n + ' 个文件，共 ' + (bytes / 1024).toFixed(1) + ' KB。上传前请确认包含 tdata、json、session、2fa.txt。';
-});
-document.getElementById('uploadForm').addEventListener('submit', function (e) {
-    e.preventDefault();
-    const input = document.getElementById('dirInput');
-    const status = document.getElementById('uploadStatus');
-    const btn = document.getElementById('uploadBtn');
-    if (!input.files.length) {
-        status.textContent = '请先选择文件夹';
-        return;
-    }
-    let hasValid = false;
-    const paths = [];
-    for (const file of input.files) {
-        const rel = file.webkitRelativePath || file.name;
-        paths.push(rel);
-        const parts = rel.split('/');
-        for (const part of parts) {
-            if (/^\d{4,20}$/.test(part)) {
-                hasValid = true;
-                break;
-            }
-        }
-    }
-    if (!hasValid) {
-        status.textContent = '未找到 4-20 位数字的 Telegram 账号文件夹';
-        return;
-    }
-    const fd = new FormData();
-    fd.append('csrf_token', document.querySelector('#uploadForm [name=csrf_token]').value);
-    fd.append('action', 'upload_folder');
-    fd.append('expected_count', String(input.files.length));
-    fd.append('paths_json', JSON.stringify(paths));
-    input.files.forEach(function (file, i) {
-        fd.append('files[]', file, 'part' + i + '.bin');
-    });
-    btn.disabled = true;
-    status.textContent = '正在上传 ' + input.files.length + ' 个文件，请不要关闭页面...';
-    fetch('folders.php', { method: 'POST', body: fd })
-        .then(res => res.text())
-        .then(html => {
-            document.open();
-            document.write(html);
-            document.close();
-        })
-        .catch(() => {
-            btn.disabled = false;
-            status.textContent = '上传失败，请检查网络或 PHP 上传大小限制';
-        });
+    status.textContent = '浏览器读到 ' + n + ' 个文件，共 ' + (bytes / 1024).toFixed(1) + ' KB。确认后点「开始上传」。';
 });
 </script>
 </body>
