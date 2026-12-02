@@ -94,186 +94,80 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delet
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'upload_folder') {
     checkCsrf();
-    $paths = [];
-    if (!empty($_POST['paths_json'])) {
-        $decoded = json_decode((string)$_POST['paths_json'], true);
-        if (is_array($decoded)) {
-            $paths = $decoded;
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_write_close();
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    $account = preg_replace('/\D/', '', (string)($_POST['account'] ?? ''));
+    $inner = str_replace('\\', '/', (string)($_POST['inner'] ?? ''));
+    $inner = str_replace("\0", '', $inner);
+    $file = $_FILES['file'] ?? null;
+    if (!preg_match('/^\d{4,20}$/', $account)) {
+        echo json_encode(['ok' => false, 'msg' => '账号文件夹名不是 4-20 位数字'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    if (!$file || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'] ?? '')) {
+        $code = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
+        echo json_encode(['ok' => false, 'msg' => '文件未收到，错误码 ' . $code], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    $parts = array_values(array_filter(explode('/', $inner), function ($p) {
+        return $p !== '' && $p !== '.' && $p !== '..';
+    }));
+    if (!$parts) {
+        echo json_encode(['ok' => false, 'msg' => '缺少相对路径'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    $safe = [];
+    foreach ($parts as $part) {
+        $part = str_replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|', "\r", "\n", "\t"], '_', $part);
+        $part = rtrim($part, ". ");
+        if ($part === '' || $part === '.' || $part === '..') {
+            $part = '_';
+        }
+        $safe[] = $part;
+    }
+    $base = tgFoldersDir();
+    $destRoot = $base . DIRECTORY_SEPARATOR . $account;
+    if (!is_dir($destRoot) && !@mkdir($destRoot, 0755, true)) {
+        echo json_encode(['ok' => false, 'msg' => '无法创建账号目录'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    $target = $destRoot . DIRECTORY_SEPARATOR . implode(DIRECTORY_SEPARATOR, $safe);
+    $parent = dirname($target);
+    if (!is_dir($parent) && !@mkdir($parent, 0755, true)) {
+        echo json_encode(['ok' => false, 'msg' => '无法创建子目录 ' . implode('/', $safe)], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    if (!tgFolderPathOk($parent, $base)) {
+        echo json_encode(['ok' => false, 'msg' => '路径越界'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    $tmp = $file['tmp_name'];
+    $ok = @move_uploaded_file($tmp, $target);
+    if (!$ok && @copy($tmp, $target)) {
+        @unlink($tmp);
+        $ok = true;
+    }
+    if (!$ok) {
+        $data = @file_get_contents($tmp);
+        if ($data !== false && @file_put_contents($target, $data) !== false) {
+            @unlink($tmp);
+            $ok = true;
         }
     }
-    if (!$paths && isset($_POST['paths']) && is_array($_POST['paths'])) {
-        $paths = $_POST['paths'];
+    if (!$ok || !is_file($target)) {
+        echo json_encode(['ok' => false, 'msg' => '保存失败'], JSON_UNESCAPED_UNICODE);
+        exit;
     }
-    $files = $_FILES['files'] ?? null;
-    $expected = (int)($_POST['expected_count'] ?? 0);
-    if (!$files || empty($files['name']) || !is_array($files['name'])) {
-        $error = '没有收到文件夹内容。若文件夹较大，请把 PHP 的 post_max_size、upload_max_filesize、max_file_uploads 调大。';
-    } else {
-        $count = count($files['name']);
-        $iniUploads = (int)ini_get('max_file_uploads');
-        if ($expected > $count) {
-            $error = "浏览器选择了 {$expected} 个文件，服务器只收到 {$count} 个。请把 max_file_uploads 调到大于文件数（当前 {$iniUploads}），并确认 Telegram 已完全退出，否则 tdata 里被占用的文件读不到。";
-        } elseif ($count > 5000) {
-            $error = '一次最多上传 5000 个文件';
-        } else {
-            $base = tgFoldersDir();
-            $groups = [];
-            $ignored = [];
-            for ($i = 0; $i < $count; $i++) {
-                $rel = str_replace('\\', '/', (string)($paths[$i] ?? ''));
-                $rel = str_replace("\0", '', $rel);
-                if ($rel === '' || strpos($rel, '..') !== false) {
-                    $ignored[] = ($files['name'][$i] ?? '未知') . '：路径无效';
-                    continue;
-                }
-                $parts = array_values(array_filter(explode('/', $rel), function ($p) {
-                    return $p !== '' && $p !== '.' && $p !== '..';
-                }));
-                $folder = null;
-                $folderIndex = -1;
-                foreach ($parts as $idx => $part) {
-                    if (preg_match('/^\d{4,20}$/', $part)) {
-                        $folder = $part;
-                        $folderIndex = $idx;
-                        break;
-                    }
-                }
-                if ($folder === null) {
-                    $ignored[] = $rel . '：不在数字账号文件夹内';
-                    continue;
-                }
-                $groups[$folder][] = [
-                    'i' => $i,
-                    'parts' => $parts,
-                    'folderIndex' => $folderIndex,
-                    'rel' => $rel,
-                ];
-            }
-            if (!$groups) {
-                $error = '未找到有效的 Telegram 数字账号文件夹（文件夹名必须是 4-20 位数字）';
-                if ($ignored) {
-                    $error .= '。' . implode('；', array_slice($ignored, 0, 8));
-                }
-            } else {
-                $results = [];
-                $anyError = false;
-                foreach ($groups as $folder => $items) {
-                    $destRoot = $base . DIRECTORY_SEPARATOR . $folder;
-                    $existed = is_dir($destRoot);
-                    if (!$existed && !mkdir($destRoot, 0755, true)) {
-                        $results[] = "{$folder}：创建失败";
-                        $anyError = true;
-                        continue;
-                    }
-                    $saved = 0;
-                    $skipped = [];
-                    $totalSize = 0;
-                    foreach ($items as $item) {
-                        $i = $item['i'];
-                        $label = $item['rel'];
-                        $errCode = (int)($files['error'][$i] ?? UPLOAD_ERR_NO_FILE);
-                        if ($errCode !== UPLOAD_ERR_OK) {
-                            $map = [
-                                UPLOAD_ERR_INI_SIZE => '超过 upload_max_filesize',
-                                UPLOAD_ERR_FORM_SIZE => '超过表单限制',
-                                UPLOAD_ERR_PARTIAL => '上传不完整',
-                                UPLOAD_ERR_NO_FILE => '空文件未收到',
-                                UPLOAD_ERR_NO_TMP_DIR => '缺少临时目录',
-                                UPLOAD_ERR_CANT_WRITE => '临时文件写失败',
-                                UPLOAD_ERR_EXTENSION => '被服务器扩展拦截',
-                            ];
-                            $skipped[] = $label . '：' . ($map[$errCode] ?? ('错误' . $errCode));
-                            continue;
-                        }
-                        $tmp = $files['tmp_name'][$i] ?? '';
-                        if ($tmp === '' || !is_uploaded_file($tmp)) {
-                            $skipped[] = $label . '：临时文件无效';
-                            continue;
-                        }
-                        $size = (int)($files['size'][$i] ?? 0);
-                        if ($size > 80 * 1024 * 1024) {
-                            $skipped[] = $label . '：单文件超过 80MB';
-                            continue;
-                        }
-                        $totalSize += $size;
-                        if ($totalSize > 500 * 1024 * 1024) {
-                            $skipped[] = $label . '：该账号累计超过 500MB，后续已停止';
-                            break;
-                        }
-                        $relParts = array_slice($item['parts'], $item['folderIndex']);
-                        $bad = false;
-                        foreach ($relParts as $part) {
-                            if ($part === '' || strpbrk($part, "/\\:*?\"<>|\r\n\t") !== false) {
-                                $bad = true;
-                                break;
-                            }
-                        }
-                        if ($bad || count($relParts) < 2) {
-                            $skipped[] = $label . '：路径不合法';
-                            continue;
-                        }
-                        $relSafe = implode('/', $relParts);
-                        $target = $base . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relSafe);
-                        $parent = dirname($target);
-                        if (!is_dir($parent) && !@mkdir($parent, 0755, true)) {
-                            $skipped[] = $label . '：无法创建子目录';
-                            continue;
-                        }
-                        if (!tgFolderPathOk($parent, $base)) {
-                            $skipped[] = $label . '：路径越界';
-                            continue;
-                        }
-                        $ok = @move_uploaded_file($tmp, $target);
-                        if (!$ok) {
-                            $ok = @copy($tmp, $target);
-                            if ($ok) {
-                                @unlink($tmp);
-                            }
-                        }
-                        if (!$ok) {
-                            $data = @file_get_contents($tmp);
-                            if ($data !== false && @file_put_contents($target, $data) !== false) {
-                                @unlink($tmp);
-                                $ok = true;
-                            }
-                        }
-                        if ($ok) {
-                            @chmod($target, 0644);
-                            $saved++;
-                        } else {
-                            $skipped[] = $label . '：保存失败（服务器可能拦截了该后缀）';
-                        }
-                    }
-                    $prefix = $existed ? "{$folder}：补传成功 {$saved} 个" : "{$folder}：成功 {$saved} 个";
-                    if ($skipped) {
-                        $anyError = true;
-                        $show = array_slice($skipped, 0, 12);
-                        $more = count($skipped) > 12 ? ' 等共 ' . count($skipped) . ' 个失败' : '';
-                        $results[] = $prefix . '，失败 ' . count($skipped) . ' 个：' . implode('；', $show) . $more;
-                    } elseif ($saved === 0) {
-                        if (!$existed) {
-                            deleteTgFolder($folder);
-                        }
-                        $anyError = true;
-                        $results[] = "{$folder}：没有成功保存任何文件";
-                    } else {
-                        $results[] = $prefix . '文件';
-                    }
-                }
-                if ($ignored) {
-                    $anyError = true;
-                    $results[] = '忽略 ' . count($ignored) . ' 个：' . implode('；', array_slice($ignored, 0, 6));
-                }
-                $msg = implode(' | ', $results);
-                if ($anyError) {
-                    $error = $msg;
-                } else {
-                    header('Location: folders.php?msg=' . urlencode($msg));
-                    exit;
-                }
-            }
-        }
-    }
+    @chmod($target, 0644);
+    echo json_encode([
+        'ok' => true,
+        'saved' => 1,
+        'path' => $account . '/' . implode('/', $safe),
+        'size' => filesize($target)
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
 }
 
 if (isset($_GET['download'])) {
@@ -401,7 +295,7 @@ $queryBase = ['q' => $q, 'state' => $state];
 
     <div class="card" id="upload">
         <h2>上传文件夹</h2>
-        <p class="tip">上传前请先完全退出 Telegram，否则 tdata 里被占用的文件浏览器读不到。支持一次选多个数字账号文件夹，或选包含它们的父目录。已存在的账号会补传缺失文件，不会整夹跳过。选择后会显示浏览器读到的文件数，上传结果会列出失败文件。</p>
+        <p class="tip">每个文件单独上传，tdata 子目录也会保留。上传前请完全退出 Telegram，否则被占用的文件浏览器读不到。已有账号会补传缺失文件。失败文件会列在下面。</p>
         <form id="uploadForm" onsubmit="return false;">
             <input type="hidden" id="uploadCsrf" value="<?= htmlspecialchars(csrfToken(), ENT_QUOTES) ?>">
             <input type="file" id="dirInput" webkitdirectory directory multiple>
@@ -410,7 +304,8 @@ $queryBase = ['q' => $q, 'state' => $state];
             </div>
         </form>
         <p class="tip" id="uploadStatus"></p>
-        <p class="tip">单文件不超过 80MB，单个账号不超过 500MB。若提示收到的文件少于选择的数量，把 PHP 的 max_file_uploads、upload_max_filesize、post_max_size 调大。</p>
+        <pre id="uploadReport" style="display:none;margin-top:10px;max-height:240px;overflow:auto;background:#fff2f0;color:#cf1322;padding:10px;border-radius:6px;white-space:pre-wrap"></pre>
+        <p class="tip">选完后看文件数是否包含 tdata。上传时会显示进度，结束后如有遗漏会列出文件名。</p>
     </div>
 
     <div class="card" id="list">
@@ -547,68 +442,86 @@ function deleteOne(btn) {
     document.getElementById('oneDeleteName').value = btn.dataset.name;
     document.getElementById('oneDelete').submit();
 }
+function parseAccountPath(rel) {
+    const parts = String(rel || '').replace(/\\/g, '/').split('/').filter(function (p) {
+        return p && p !== '.' && p !== '..';
+    });
+    const idx = parts.findIndex(function (p) { return /^\d{4,20}$/.test(p); });
+    if (idx < 0 || idx === parts.length - 1) return null;
+    return { account: parts[idx], inner: parts.slice(idx + 1).join('/') };
+}
 function startFolderUpload() {
     const input = document.getElementById('dirInput');
     const status = document.getElementById('uploadStatus');
+    const report = document.getElementById('uploadReport');
     const btn = document.getElementById('uploadBtn');
     const tokenEl = document.getElementById('uploadCsrf');
-    try {
-        if (!input || !input.files || !input.files.length) {
-            status.textContent = '请先选择文件夹';
+    report.style.display = 'none';
+    report.textContent = '';
+    if (!input || !input.files || !input.files.length) {
+        status.textContent = '请先选择文件夹';
+        return;
+    }
+    if (!tokenEl || !tokenEl.value) {
+        status.textContent = '页面缺少验证信息，请刷新后重试';
+        return;
+    }
+    const jobs = [];
+    const bad = [];
+    Array.prototype.forEach.call(input.files, function (file) {
+        const rel = file.webkitRelativePath || file.name;
+        const parsed = parseAccountPath(rel);
+        if (!parsed) {
+            bad.push(rel + '：不在数字账号文件夹内');
             return;
         }
-        status.textContent = '正在准备 ' + input.files.length + ' 个文件...';
-        let hasValid = false;
-        const paths = [];
-        for (const file of input.files) {
-            const rel = file.webkitRelativePath || file.name;
-            paths.push(rel);
-            const parts = rel.split(/[/\\]/);
-            for (const part of parts) {
-                if (/^\d{4,20}$/.test(part)) {
-                    hasValid = true;
-                    break;
-                }
+        jobs.push({ file: file, rel: rel, account: parsed.account, inner: parsed.inner });
+    });
+    if (!jobs.length) {
+        status.textContent = '未找到 4-20 位数字的 Telegram 账号文件夹';
+        return;
+    }
+    btn.disabled = true;
+    let saved = 0;
+    const failed = bad.slice();
+    const run = function (i) {
+        if (i >= jobs.length) {
+            btn.disabled = false;
+            if (failed.length) {
+                status.textContent = '完成：成功 ' + saved + ' 个，失败 ' + failed.length + ' 个。可再传一次补缺失文件。';
+                report.style.display = 'block';
+                report.textContent = failed.join('\n');
+            } else {
+                location.href = 'folders.php?msg=' + encodeURIComponent('上传完成，保存 ' + saved + ' 个文件');
             }
-        }
-        if (!hasValid) {
-            status.textContent = '未找到 4-20 位数字的 Telegram 账号文件夹';
             return;
         }
-        if (!tokenEl || !tokenEl.value) {
-            status.textContent = '页面缺少验证信息，请刷新后重试';
-            return;
-        }
+        const job = jobs[i];
+        status.textContent = '正在上传 ' + (i + 1) + ' / ' + jobs.length + '：' + job.inner;
         const fd = new FormData();
         fd.append('csrf_token', tokenEl.value);
         fd.append('action', 'upload_folder');
-        fd.append('expected_count', String(input.files.length));
-        fd.append('paths_json', JSON.stringify(paths));
-        for (let i = 0; i < input.files.length; i++) {
-            fd.append('files[]', input.files[i], 'part' + i + '.bin');
-        }
-        btn.disabled = true;
-        status.textContent = '正在上传 ' + input.files.length + ' 个文件，请不要关闭页面...';
+        fd.append('account', job.account);
+        fd.append('inner', job.inner);
+        fd.append('file', job.file, 'part.bin');
         fetch('folders.php', { method: 'POST', body: fd, credentials: 'same-origin' })
             .then(function (res) { return res.text(); })
-            .then(function (html) {
-                if (!html || html.length < 50) {
-                    btn.disabled = false;
-                    status.textContent = '服务器返回为空，请检查 PHP 上传限制后重试';
-                    return;
+            .then(function (text) {
+                let data = null;
+                try { data = JSON.parse(text); } catch (e) { data = null; }
+                if (data && data.ok) {
+                    saved++;
+                } else {
+                    failed.push(job.rel + '：' + (data && data.msg ? data.msg : '服务器返回异常'));
                 }
-                document.open();
-                document.write(html);
-                document.close();
+                run(i + 1);
             })
-            .catch(function (err) {
-                btn.disabled = false;
-                status.textContent = '上传失败：' + (err && err.message ? err.message : '请检查网络或 PHP 上传大小限制');
+            .catch(function () {
+                failed.push(job.rel + '：网络失败');
+                run(i + 1);
             });
-    } catch (err) {
-        btn.disabled = false;
-        status.textContent = '无法开始上传：' + (err && err.message ? err.message : '未知错误');
-    }
+    };
+    run(0);
 }
 document.getElementById('dirInput').addEventListener('change', function () {
     const status = document.getElementById('uploadStatus');
