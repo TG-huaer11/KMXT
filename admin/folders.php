@@ -92,6 +92,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delet
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'relink') {
+    checkCsrf();
+    $rows = $pdo->query("SELECT l.card_key, c.remark AS card_remark, a.api_link
+        FROM logs l
+        LEFT JOIN cards c ON l.card_key = c.card_key
+        LEFT JOIN apis a ON c.used_api_id = a.id
+        WHERE l.result = 'success' AND a.api_link IS NOT NULL AND a.api_link <> ''
+        ORDER BY l.id DESC
+        LIMIT 300")->fetchAll();
+    $ok = 0;
+    foreach ($rows as $row) {
+        $remark = $row['card_remark'] ?: $row['card_key'];
+        if (renameTgFolderByApi($row['api_link'], $remark)) {
+            $ok++;
+        }
+    }
+    header('Location: folders.php?msg=' . urlencode("已补关联 {$ok} 个文件夹"));
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'upload_folder') {
     checkCsrf();
     if (session_status() === PHP_SESSION_ACTIVE) {
@@ -310,7 +330,12 @@ $queryBase = ['q' => $q, 'state' => $state];
 
     <div class="card" id="list">
         <h2>已上传文件夹</h2>
-        <p class="tip">每个文件夹对应一个 Telegram 数字账号。API 首次出库时，会取链接最前面的数字去匹配文件夹名；匹配到就把文件夹改成「出库备注 原数字名」。超过 <?= $pageSize ?> 个自动分页，全选只作用于当前页。</p>
+        <p class="tip">每个文件夹对应一个 Telegram 数字账号。API 首次出库时，会取链接最前面的号码（忽略空格和 +）去匹配文件夹名；匹配到就把文件夹改成「出库备注 原数字名」。号码写成 62 81270563784 也能对上 6281270563784。超过 <?= $pageSize ?> 个自动分页，全选只作用于当前页。</p>
+        <form method="post" style="margin:10px 0">
+            <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
+            <input type="hidden" name="action" value="relink">
+            <button type="submit" class="btn" onclick="return confirm('按最近 300 条成功兑换记录，给还没改名的文件夹补关联？')">补关联未出库文件夹</button>
+        </form>
         <form method="get" class="toolbar">
             <input type="text" name="q" value="<?= htmlspecialchars($q) ?>" placeholder="搜索文件夹名关键词">
             <select name="state">
