@@ -295,7 +295,7 @@ $queryBase = ['q' => $q, 'state' => $state];
 
     <div class="card" id="upload">
         <h2>上传文件夹</h2>
-        <p class="tip">每个文件单独上传，tdata 子目录也会保留。上传前请完全退出 Telegram，否则被占用的文件浏览器读不到。已有账号会补传缺失文件。失败文件会列在下面。</p>
+        <p class="tip">支持纯数字账号，也支持带 + 的手机号文件夹（如 +8801302718477），保存时会去掉 +。可直接选包含多个账号的父目录。上传前请完全退出 Telegram。失败文件会列在下面。</p>
         <form id="uploadForm" onsubmit="return false;">
             <input type="hidden" id="uploadCsrf" value="<?= htmlspecialchars(csrfToken(), ENT_QUOTES) ?>">
             <input type="file" id="dirInput" webkitdirectory directory multiple>
@@ -446,9 +446,9 @@ function parseAccountPath(rel) {
     const parts = String(rel || '').replace(/\\/g, '/').split('/').filter(function (p) {
         return p && p !== '.' && p !== '..';
     });
-    const idx = parts.findIndex(function (p) { return /^\d{4,20}$/.test(p); });
+    const idx = parts.findIndex(function (p) { return /^\+?\d{4,20}$/.test(p); });
     if (idx < 0 || idx === parts.length - 1) return null;
-    return { account: parts[idx], inner: parts.slice(idx + 1).join('/') };
+    return { account: parts[idx].replace(/^\+/, ''), inner: parts.slice(idx + 1).join('/') };
 }
 function startFolderUpload() {
     const input = document.getElementById('dirInput');
@@ -478,7 +478,7 @@ function startFolderUpload() {
         jobs.push({ file: file, rel: rel, account: parsed.account, inner: parsed.inner });
     });
     if (!jobs.length) {
-        status.textContent = '未找到 4-20 位数字的 Telegram 账号文件夹';
+        status.textContent = '未找到数字账号文件夹。文件夹名需是纯数字，或 + 加数字，例如 6281270563784、+8801302718477';
         return;
     }
     btn.disabled = true;
