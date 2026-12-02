@@ -267,6 +267,9 @@ function renameTgFolderByApi($apiLink, $remark) {
     $id = $m[1];
     $base = tgFoldersDir();
     $src = $base . DIRECTORY_SEPARATOR . $id;
+    if (!is_dir($src)) {
+        $src = $base . DIRECTORY_SEPARATOR . '+' . $id;
+    }
     if (!is_dir($src) || !tgFolderPathOk($src, $base)) {
         return false;
     }
