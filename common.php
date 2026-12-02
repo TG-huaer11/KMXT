@@ -258,13 +258,32 @@ function deleteTgFolder($name) {
     return @rmdir($path);
 }
 
-function renameTgFolderByApi($apiLink, $remark) {
+function extractApiAccountId($apiLink) {
     $apiLink = trim((string)$apiLink);
-    // 支持 +15313041156|... 或 15313041156|... 等格式，提取前导数字
-    if (!preg_match('/^[+\s]*(\d{4,20})/', $apiLink, $m)) {
+    $head = $apiLink;
+    $bar = strpos($apiLink, '|');
+    if ($bar !== false) {
+        $head = substr($apiLink, 0, $bar);
+    }
+    $head = trim($head);
+    if (!preg_match('/^[+\s]*\d/', $head)) {
+        return '';
+    }
+    if (preg_match('/^[+\s]*([\d\s().\-]+)/', $head, $m)) {
+        $head = $m[1];
+    }
+    $digits = preg_replace('/\D+/', '', $head);
+    if (preg_match('/^\d{4,20}$/', $digits)) {
+        return $digits;
+    }
+    return '';
+}
+
+function renameTgFolderByApi($apiLink, $remark) {
+    $id = extractApiAccountId($apiLink);
+    if ($id === '') {
         return false;
     }
-    $id = $m[1];
     $base = tgFoldersDir();
     $src = $base . DIRECTORY_SEPARATOR . $id;
     if (!is_dir($src)) {
