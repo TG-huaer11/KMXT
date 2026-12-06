@@ -1,6 +1,16 @@
 <?php
 require_once __DIR__ . '/common.php';
 
+function chatText($text) {
+    $safe = htmlspecialchars((string)$text, ENT_QUOTES);
+    $linked = preg_replace(
+        '~(https?://[^\s<]+)~i',
+        '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>',
+        $safe
+    );
+    return nl2br($linked);
+}
+
 if (isset($_GET['logout'])) {
     unset($_SESSION['chat_card_key']);
     header('Location: chat.php');
@@ -36,6 +46,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['card_key'])) {
 }
 
 $isLogged = !empty($cardKey);
+$quickItems = [];
+if ($isLogged) {
+    $quickRaw = $pdo->query("SELECT value FROM settings WHERE name = 'chat_quick_replies'")->fetchColumn();
+    $decoded = json_decode($quickRaw ?: '[]', true);
+    if (is_array($decoded)) {
+        foreach ($decoded as $item) {
+            $name = trim((string)($item['name'] ?? ''));
+            $content = trim((string)($item['content'] ?? ''));
+            if ($name !== '' && $content !== '') {
+                $quickItems[] = ['name' => $name, 'content' => $content];
+            }
+        }
+    }
+}
+
+// 常用入口点击回复
+if ($isLogged && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'quick') {
+    $flood = $pdo->prepare("SELECT COUNT(*) FROM chat_messages WHERE card_key = ? AND created_at > DATE_SUB(NOW(), INTERVAL 60 SECOND)");
+    $flood->execute([$cardKey]);
+    if ((int)$flood->fetchColumn() >= 20) {
+        header('HTTP/1.1 429 Too Many Requests');
+        exit('too many');
+    }
+    $idx = (int)($_POST['index'] ?? -1);
+    if (isset($quickItems[$idx])) {
+        $pdo->prepare("INSERT INTO chat_messages (card_key, from_type, content, image) VALUES (?, 0, ?, NULL)")
+            ->execute([$cardKey, $quickItems[$idx]['name']]);
+        $pdo->prepare("INSERT INTO chat_messages (card_key, from_type, content, image) VALUES (?, 1, ?, NULL)")
+            ->execute([$cardKey, $quickItems[$idx]['content']]);
+    }
+    exit('ok');
+}
 
 // 发送消息 + 自动回复
 if ($isLogged && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'send') {
@@ -90,7 +132,7 @@ if ($isLogged && isset($_GET['ajax'])) {
         $class = $m['from_type'] == 0 ? 'user' : 'admin';
         echo '<div class="msg ' . $class . '">';
         echo '<div class="bubble">';
-        if ($m['content']) echo nl2br(htmlspecialchars($m['content']));
+        if ($m['content']) echo chatText($m['content']);
         if ($m['image']) echo '<img src="' . htmlspecialchars($m['image']) . '" onclick="window.open(this.src)">';
         echo '</div>';
         echo '<div class="time">' . date('m-d H:i', strtotime($m['created_at'])) . '</div>';
@@ -211,7 +253,12 @@ if ($isLogged) {
             border: 1px solid #e8e8e8;
             border-bottom-left-radius: 4px;
         }
-        .bubble img {
+        .bubble a {
+            color: #1890ff;
+            text-decoration: underline;
+            word-break: break-all;
+        }
+        .msg.user .bubble a { color: #fff; }
             max-width: 220px;
             max-height: 220px;
             border-radius: 6px;
@@ -247,20 +294,43 @@ if ($isLogged) {
         }
         .input-area .btns {
             display: flex;
-            flex-direction: column;
-            gap: 6px;
+            flex-direction: row;
+            gap: 8px;
+            flex-shrink: 0;
         }
         .input-area button {
-            padding: 8px 14px;
+            height: 46px;
+            padding: 0 16px;
             background: #1890ff;
             color: #fff;
             border: none;
-            border-radius: 6px;
+            border-radius: 8px;
+            font-size: 14px;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .btn-img { background: #1890ff !important; }
+        .quick-bar {
+            background: #fff;
+            border-top: 1px solid #eee;
+            padding: 8px 12px 0;
+            display: flex;
+            gap: 8px;
+            overflow-x: auto;
+            flex-shrink: 0;
+        }
+        .quick-btn {
+            flex: 0 0 auto;
+            padding: 6px 12px;
+            background: #f0f7ff;
+            color: #1890ff;
+            border: 1px solid #91d5ff;
+            border-radius: 16px;
             font-size: 13px;
             cursor: pointer;
             white-space: nowrap;
         }
-        .btn-img { background: #52c41a !important; }
+        .quick-btn:active { background: #e6f7ff; }
 
         @media (max-width: 600px) {
             .bubble { max-width: 85%; }
@@ -292,7 +362,7 @@ if ($isLogged) {
                 <div class="msg <?= $m['from_type'] == 0 ? 'user' : 'admin' ?>">
                     <div class="bubble">
                         <?php if ($m['content']): ?>
-                            <?= nl2br(htmlspecialchars($m['content'])) ?>
+                            <?= chatText($m['content']) ?>
                         <?php endif; ?>
                         <?php if ($m['image']): ?>
                             <img src="<?= htmlspecialchars($m['image']) ?>" onclick="window.open(this.src)">
@@ -303,9 +373,17 @@ if ($isLogged) {
             <?php endforeach; ?>
         </div>
 
+        <?php if ($quickItems): ?>
+            <div class="quick-bar" id="quickBar">
+                <?php foreach ($quickItems as $i => $item): ?>
+                    <button type="button" class="quick-btn" data-index="<?= (int)$i ?>"><?= htmlspecialchars($item['name']) ?></button>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
+
         <form class="input-area" method="post" enctype="multipart/form-data" id="sendForm">
             <input type="hidden" name="action" value="send">
-            <textarea name="content" id="content" placeholder="输入消息...（Enter发送，Shift+Enter换行）"></textarea>
+            <textarea name="content" id="content"></textarea>
             <div class="btns">
                 <input type="file" name="image" id="imageInput" accept="image/*" style="display:none">
                 <button type="button" class="btn-img" onclick="document.getElementById('imageInput').click()">图片</button>
@@ -335,6 +413,25 @@ if ($isLogged) {
                 e.preventDefault();
                 submitForm();
             }
+        });
+
+        document.querySelectorAll('.quick-btn').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                if (btn.disabled) return;
+                btn.disabled = true;
+                const data = new FormData();
+                data.append('action', 'quick');
+                data.append('index', btn.dataset.index);
+                fetch('chat.php', {
+                    method: 'POST',
+                    body: data,
+                    headers: {'X-Requested-With': 'XMLHttpRequest'}
+                }).then(() => {
+                    loadMessages(true);
+                }).finally(() => {
+                    btn.disabled = false;
+                });
+            });
         });
 
         function submitForm() {
