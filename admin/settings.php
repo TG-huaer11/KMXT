@@ -16,10 +16,33 @@ $autoContent   = $settings['auto_reply_content'] ?? '您好，已收到您的消
 $outOfStock    = $settings['out_of_stock_notice'] ?? '';
 $urgentNotice  = $settings['urgent_notice'] ?? '';
 $stockThreshold = $settings['stock_warning_threshold'] ?? 5;
+$quickItems = json_decode($settings['chat_quick_replies'] ?? '[]', true);
+if (!is_array($quickItems)) {
+    $quickItems = [];
+}
 
 // 保存设置
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     checkCsrf();
+
+    $quick = [];
+    $names = $_POST['quick_name'] ?? [];
+    $contents = $_POST['quick_content'] ?? [];
+    if (is_array($names) && is_array($contents)) {
+        $count = min(count($names), count($contents), 12);
+        for ($i = 0; $i < $count; $i++) {
+            $name = trim((string)$names[$i]);
+            $content = trim((string)$contents[$i]);
+            if ($name === '' || $content === '') {
+                continue;
+            }
+            if (function_exists('mb_substr')) {
+                $name = mb_substr($name, 0, 20);
+                $content = mb_substr($content, 0, 2000);
+            }
+            $quick[] = ['name' => $name, 'content' => $content];
+        }
+    }
 
     $items = [
         'auto_reply_enabled'      => $_POST['auto_reply_enabled'] ?? '0',
@@ -27,6 +50,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'out_of_stock_notice'     => trim($_POST['out_of_stock_notice'] ?? ''),
         'urgent_notice'           => trim($_POST['urgent_notice'] ?? ''),
         'stock_warning_threshold' => intval($_POST['stock_warning_threshold'] ?? 5),
+        'chat_quick_replies'      => json_encode($quick, JSON_UNESCAPED_UNICODE),
     ];
 
     foreach ($items as $name => $value) {
@@ -87,6 +111,18 @@ $msg = isset($_GET['msg']) ? '保存成功！' : '';
             border-radius: 6px; margin-bottom: 16px; border: 1px solid #b7eb8f;
         }
         .tip { font-size: 12px; color: #999; margin-top: 4px; }
+        .quick-row {
+            border: 1px solid #eee;
+            border-radius: 6px;
+            padding: 10px;
+            margin: 10px 0;
+            background: #fafafa;
+        }
+        .quick-head { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+        .quick-head input { flex: 1; width: auto; }
+        .quick-row textarea { width: 100%; min-height: 90px; }
+        .quick-row .btn-del { background: #ff4d4f; padding: 8px 12px; flex-shrink: 0; }
+        .btn-add { background: #52c41a; margin-top: 4px; }
     </style>
 </head>
 <body>
@@ -118,6 +154,23 @@ $msg = isset($_GET['msg']) ? '保存成功！' : '';
             </div>
 
             <div class="form-group">
+                <label>聊天常用入口</label>
+                <div class="tip">用户进入客服后，这些按钮显示在输入框上方。点击后会发送按钮名，并以客服身份回复对应内容。最多 12 个，名称为空的不保存。</div>
+                <div id="quickList">
+                    <?php foreach ($quickItems as $item): ?>
+                        <div class="quick-row">
+                            <div class="quick-head">
+                                <input type="text" name="quick_name[]" maxlength="20" value="<?= htmlspecialchars($item['name'] ?? '') ?>" placeholder="入口名称，如：卡密问题">
+                                <button type="button" class="btn btn-del" onclick="this.closest('.quick-row').remove()">删除</button>
+                            </div>
+                            <textarea name="quick_content[]" placeholder="点击后的回复内容"><?= htmlspecialchars($item['content'] ?? '') ?></textarea>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+                <button type="button" class="btn btn-add" onclick="addQuick()">添加入口</button>
+            </div>
+
+            <div class="form-group">
                 <label>缺货 / 异常公告（兑换失败时显示）</label>
                 <textarea name="out_of_stock_notice" rows="4"><?= htmlspecialchars($outOfStock) ?></textarea>
             </div>
@@ -138,5 +191,22 @@ $msg = isset($_GET['msg']) ? '保存成功！' : '';
         </form>
     </div>
 </div>
+<script>
+function addQuick() {
+    const list = document.getElementById('quickList');
+    if (list.querySelectorAll('.quick-row').length >= 12) {
+        alert('最多 12 个入口');
+        return;
+    }
+    const row = document.createElement('div');
+    row.className = 'quick-row';
+    row.innerHTML = '<div class="quick-head">'
+        + '<input type="text" name="quick_name[]" maxlength="20" placeholder="入口名称，如：卡密问题">'
+        + '<button type="button" class="btn btn-del" onclick="this.closest(\'.quick-row\').remove()">删除</button>'
+        + '</div>'
+        + '<textarea name="quick_content[]" placeholder="点击后的回复内容"></textarea>';
+    list.appendChild(row);
+}
+</script>
 </body>
 </html>
