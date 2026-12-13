@@ -100,11 +100,9 @@ if ($isLogged && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '
     }
 
     if ($content !== '' || $imagePath) {
-        // 插入用户消息
         $stmt = $pdo->prepare("INSERT INTO chat_messages (card_key, from_type, content, image) VALUES (?, 0, ?, ?)");
         $stmt->execute([$cardKey, $content ?: null, $imagePath]);
 
-        // 自动回复
         $autoEnabled = $pdo->query("SELECT value FROM settings WHERE name = 'auto_reply_enabled'")->fetchColumn();
         if ($autoEnabled == '1') {
             $autoContent = $pdo->query("SELECT value FROM settings WHERE name = 'auto_reply_content'")->fetchColumn();
@@ -122,15 +120,34 @@ if ($isLogged && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '
     exit;
 }
 
-// AJAX 获取消息
+// AJAX：支持 since_id，无变化时返回空，减少闪烁
 if ($isLogged && isset($_GET['ajax'])) {
+    $sinceId = (int)($_GET['since_id'] ?? 0);
+    if ($sinceId > 0) {
+        $chk = $pdo->prepare("SELECT MAX(id) FROM chat_messages WHERE card_key = ?");
+        $chk->execute([$cardKey]);
+        $maxId = (int)$chk->fetchColumn();
+        $cnt = $pdo->prepare("SELECT COUNT(*) FROM chat_messages WHERE card_key = ?");
+        $cnt->execute([$cardKey]);
+        $total = (int)$cnt->fetchColumn();
+        // 用 max_id + count 判断是否有增删
+        $sig = $maxId . ':' . $total;
+        $oldSig = $_GET['sig'] ?? '';
+        if ($oldSig !== '' && $oldSig === $sig) {
+            header('Content-Type: text/plain; charset=utf-8');
+            exit('NOT_MODIFIED');
+        }
+    }
+
     $stmt = $pdo->prepare("SELECT * FROM chat_messages WHERE card_key = ? ORDER BY id ASC LIMIT 300");
     $stmt->execute([$cardKey]);
     $messages = $stmt->fetchAll();
-    
+
+    $maxId = 0;
     foreach ($messages as $m) {
+        $maxId = max($maxId, (int)$m['id']);
         $class = $m['from_type'] == 0 ? 'user' : 'admin';
-        echo '<div class="msg ' . $class . '">';
+        echo '<div class="msg ' . $class . '" data-id="' . (int)$m['id'] . '">';
         echo '<div class="bubble">';
         if ($m['content']) echo chatText($m['content']);
         if ($m['image']) echo '<img src="' . htmlspecialchars($m['image']) . '" onclick="window.open(this.src)">';
@@ -138,10 +155,11 @@ if ($isLogged && isset($_GET['ajax'])) {
         echo '<div class="time">' . date('m-d H:i', strtotime($m['created_at'])) . '</div>';
         echo '</div>';
     }
+    $total = count($messages);
+    echo '<!--SIG:' . $maxId . ':' . $total . '-->';
     exit;
 }
 
-// 正常加载消息
 $messages = [];
 if ($isLogged) {
     $stmt = $pdo->prepare("SELECT * FROM chat_messages WHERE card_key = ? ORDER BY id ASC LIMIT 300");
@@ -259,6 +277,7 @@ if ($isLogged) {
             word-break: break-all;
         }
         .msg.user .bubble a { color: #fff; }
+        .bubble img {
             max-width: 220px;
             max-height: 220px;
             border-radius: 6px;
@@ -331,6 +350,19 @@ if ($isLogged) {
             white-space: nowrap;
         }
         .quick-btn:active { background: #e6f7ff; }
+        .toast {
+            position: fixed;
+            left: 50%;
+            bottom: 90px;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,.78);
+            color: #fff;
+            padding: 10px 16px;
+            border-radius: 6px;
+            font-size: 13px;
+            z-index: 100;
+            display: none;
+        }
 
         @media (max-width: 600px) {
             .bubble { max-width: 85%; }
@@ -358,8 +390,12 @@ if ($isLogged) {
 
     <div class="chat-container">
         <div class="messages" id="messages">
-            <?php foreach ($messages as $m): ?>
-                <div class="msg <?= $m['from_type'] == 0 ? 'user' : 'admin' ?>">
+            <?php
+            $initMaxId = 0;
+            foreach ($messages as $m):
+                $initMaxId = max($initMaxId, (int)$m['id']);
+            ?>
+                <div class="msg <?= $m['from_type'] == 0 ? 'user' : 'admin' ?>" data-id="<?= (int)$m['id'] ?>">
                     <div class="bubble">
                         <?php if ($m['content']): ?>
                             <?= chatText($m['content']) ?>
@@ -381,94 +417,112 @@ if ($isLogged) {
             </div>
         <?php endif; ?>
 
-        <form class="input-area" method="post" enctype="multipart/form-data" id="sendForm">
-            <input type="hidden" name="action" value="send">
-            <textarea name="content" id="content"></textarea>
+        <div class="input-area">
+            <textarea id="content" placeholder="输入消息..."></textarea>
             <div class="btns">
-                <input type="file" name="image" id="imageInput" accept="image/*" style="display:none">
-                <button type="button" class="btn-img" onclick="document.getElementById('imageInput').click()">图片</button>
-                <button type="submit">发送</button>
+                <input type="file" id="imageInput" accept="image/*" style="display:none">
+                <button type="button" class="btn-img" id="btnImg">图片</button>
+                <button type="button" id="btnSend">发送</button>
             </div>
-        </form>
+        </div>
     </div>
+    <div class="toast" id="toast"></div>
 
     <script>
         const msgBox = document.getElementById('messages');
-        msgBox.scrollTop = msgBox.scrollHeight;
+        let lastSig = '<?= (int)$initMaxId ?>:<?= count($messages) ?>';
 
-        // 图片自动发送
-        document.getElementById('imageInput').addEventListener('change', function() {
-            if (this.files.length) submitForm();
+        function showToast(text) {
+            const el = document.getElementById('toast');
+            el.textContent = text;
+            el.style.display = 'block';
+            clearTimeout(showToast._t);
+            showToast._t = setTimeout(() => { el.style.display = 'none'; }, 2000);
+        }
+
+        if (msgBox) msgBox.scrollTop = msgBox.scrollHeight;
+
+        document.getElementById('btnImg')?.addEventListener('click', () => {
+            document.getElementById('imageInput').click();
         });
-
-        // 表单提交
-        document.getElementById('sendForm').addEventListener('submit', function(e) {
-            e.preventDefault();
-            submitForm();
+        document.getElementById('imageInput')?.addEventListener('change', function () {
+            if (this.files.length) sendMessage();
         });
-
-        // 回车发送
-        document.getElementById('content').addEventListener('keydown', function(e) {
+        document.getElementById('btnSend')?.addEventListener('click', sendMessage);
+        document.getElementById('content')?.addEventListener('keydown', function (e) {
             if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                submitForm();
+                sendMessage();
             }
         });
 
-        document.querySelectorAll('.quick-btn').forEach(function (btn) {
+        document.querySelectorAll('.quick-btn').forEach(btn => {
             btn.addEventListener('click', function () {
-                if (btn.disabled) return;
-                btn.disabled = true;
-                const data = new FormData();
-                data.append('action', 'quick');
-                data.append('index', btn.dataset.index);
+                const fd = new FormData();
+                fd.append('action', 'quick');
+                fd.append('index', this.dataset.index);
                 fetch('chat.php', {
                     method: 'POST',
-                    body: data,
+                    body: fd,
                     headers: {'X-Requested-With': 'XMLHttpRequest'}
-                }).then(() => {
-                    loadMessages(true);
-                }).finally(() => {
-                    btn.disabled = false;
-                });
+                }).then(r => {
+                    if (r.status === 429) {
+                        showToast('发送过于频繁');
+                        return;
+                    }
+                    return r.text();
+                }).then(() => loadMessages(true))
+                  .catch(() => showToast('发送失败'));
             });
         });
 
-        function submitForm() {
-            const form = document.getElementById('sendForm');
-            const content = document.getElementById('content').value.trim();
-            const hasImage = document.getElementById('imageInput').files.length > 0;
+        function sendMessage() {
+            const contentEl = document.getElementById('content');
+            const imageEl = document.getElementById('imageInput');
+            const content = contentEl.value.trim();
+            const hasImage = imageEl.files.length > 0;
             if (!content && !hasImage) return;
 
-            const formData = new FormData(form);
+            const fd = new FormData();
+            fd.append('action', 'send');
+            fd.append('content', content);
+            if (hasImage) fd.append('image', imageEl.files[0]);
+
             fetch('chat.php', {
                 method: 'POST',
-                body: formData,
+                body: fd,
                 headers: {'X-Requested-With': 'XMLHttpRequest'}
-            }).then(() => {
-                document.getElementById('content').value = '';
-                document.getElementById('imageInput').value = '';
+            }).then(r => {
+                if (r.status === 429) {
+                    showToast('发送过于频繁，请稍后再试');
+                    return null;
+                }
+                return r.text();
+            }).then(text => {
+                if (text === null) return;
+                contentEl.value = '';
+                imageEl.value = '';
                 loadMessages(true);
-            });
+            }).catch(() => showToast('发送失败，请重试'));
         }
 
         function loadMessages(forceScroll = false) {
-            const wasAtBottom = msgBox.scrollHeight - msgBox.scrollTop - msgBox.clientHeight < 50;
-            fetch('chat.php?ajax=1')
+            if (!msgBox) return;
+            const wasAtBottom = msgBox.scrollHeight - msgBox.scrollTop - msgBox.clientHeight < 80;
+            fetch('chat.php?ajax=1&sig=' + encodeURIComponent(lastSig))
                 .then(res => res.text())
                 .then(html => {
-                    msgBox.innerHTML = html;
-                    if (forceScroll || wasAtBottom) {
-                        msgBox.scrollTop = msgBox.scrollHeight;
-                    }
-                });
+                    if (html.trim() === 'NOT_MODIFIED') return;
+                    const m = html.match(/<!--SIG:(\d+:\d+)-->/);
+                    if (m) lastSig = m[1];
+                    msgBox.innerHTML = html.replace(/<!--SIG:\d+:\d+-->/, '');
+                    if (forceScroll || wasAtBottom) msgBox.scrollTop = msgBox.scrollHeight;
+                })
+                .catch(() => {});
         }
 
-        // 每5秒静默刷新
-        setInterval(loadMessages, 5000);
+        setInterval(() => loadMessages(false), 3000);
     </script>
 <?php endif; ?>
 </body>
 </html>
-
-
