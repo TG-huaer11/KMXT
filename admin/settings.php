@@ -21,6 +21,11 @@ if (!is_array($quickItems)) {
     $quickItems = [];
 }
 
+$countryOptions = getCountryOptions($pdo);
+$yearOptions = getYearOptions($pdo);
+$countryText = implode("\n", $countryOptions);
+$yearText = implode("\n", $yearOptions);
+
 // 保存设置
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     checkCsrf();
@@ -44,6 +49,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
+    // 处理国家和年份选项（每行一个）
+    $countryLines = array_filter(array_map('trim', explode("\n", $_POST['country_options'] ?? '')));
+    $yearLines = array_filter(array_map('trim', explode("\n", $_POST['year_options'] ?? '')));
+    $countryLines = array_values(array_unique($countryLines));
+    $yearLines = array_values(array_unique($yearLines));
+
     $items = [
         'auto_reply_enabled'      => $_POST['auto_reply_enabled'] ?? '0',
         'auto_reply_content'      => trim($_POST['auto_reply_content'] ?? ''),
@@ -51,6 +62,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'urgent_notice'           => trim($_POST['urgent_notice'] ?? ''),
         'stock_warning_threshold' => intval($_POST['stock_warning_threshold'] ?? 5),
         'chat_quick_replies'      => json_encode($quick, JSON_UNESCAPED_UNICODE),
+        'country_options'         => json_encode($countryLines, JSON_UNESCAPED_UNICODE),
+        'year_options'            => json_encode($yearLines, JSON_UNESCAPED_UNICODE),
     ];
 
     foreach ($items as $name => $value) {
@@ -185,6 +198,18 @@ $msg = isset($_GET['msg']) ? '保存成功！' : '';
                 <label>库存预警阈值</label>
                 <input type="number" name="stock_warning_threshold" value="<?= intval($stockThreshold) ?>" min="0">
                 <div class="tip">当某国家+年份可用API数量 ≤ 此值时，首页显示预警</div>
+            </div>
+
+            <div class="form-group">
+                <label>国家选项配置（每行一个）</label>
+                <textarea name="country_options" rows="6" placeholder="中国&#10;美国&#10;日本&#10;韩国"><?= htmlspecialchars($countryText) ?></textarea>
+                <div class="tip">卡密生成和API导入时的国家下拉选项。每行填写一个国家名称，空行会被忽略。</div>
+            </div>
+
+            <div class="form-group">
+                <label>年份选项配置（每行一个）</label>
+                <textarea name="year_options" rows="6" placeholder="2024&#10;2025&#10;2026&#10;2027"><?= htmlspecialchars($yearText) ?></textarea>
+                <div class="tip">卡密生成和API导入时的年份下拉选项。每行填写一个年份，空行会被忽略。</div>
             </div>
 
             <button type="submit" class="btn">保存设置</button>
