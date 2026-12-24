@@ -7,6 +7,9 @@ $message = '';
 $pageSize = 50;
 $generatedKeys = [];
 
+$countryOptions = getCountryOptions($pdo);
+$yearOptions = getYearOptions($pdo);
+
 if (isset($_GET['msg'])) {
     $message = $_GET['msg'];
 }
@@ -69,6 +72,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'gener
     $year = trim($_POST['year']);
     $remark = trim($_POST['remark'] ?? '');
     $count = max(1, min(500, (int)$_POST['count']));
+
+    if ($country === '' || $year === '' || !in_array($country, $countryOptions, true) || !in_array($year, $yearOptions, true)) {
+        header("Location: cards.php?msg=" . urlencode('请选择有效的国家和年份'));
+        exit;
+    }
 
     $keys = [];
     $stmt = $pdo->prepare("INSERT INTO cards (card_key, country, year, remark) VALUES (?, ?, ?, ?)");
@@ -193,11 +201,24 @@ $queryString = http_build_query($queryParams);
         <form method="post">
             <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
             <input type="hidden" name="action" value="generate">
-            <input type="text" name="country" placeholder="国家" required style="width:100px">
-            <input type="text" name="year" placeholder="年份" required style="width:100px">
+            <select name="country" required style="width:120px">
+                <option value="">请选择国家</option>
+                <?php foreach ($countryOptions as $opt): ?>
+                    <option value="<?= htmlspecialchars($opt) ?>"><?= htmlspecialchars($opt) ?></option>
+                <?php endforeach; ?>
+            </select>
+            <select name="year" required style="width:100px">
+                <option value="">请选择年份</option>
+                <?php foreach ($yearOptions as $opt): ?>
+                    <option value="<?= htmlspecialchars($opt) ?>"><?= htmlspecialchars($opt) ?></option>
+                <?php endforeach; ?>
+            </select>
             <input type="text" name="remark" placeholder="备注" style="width:180px">
             <input type="number" name="count" value="10" min="1" max="500" style="width:70px">
             <button type="submit">生成</button>
+            <?php if (empty($countryOptions) || empty($yearOptions)): ?>
+                <div style="color:#ff4d4f;font-size:12px;margin-top:6px">请先在「系统设置」中配置国家选项和年份选项</div>
+            <?php endif; ?>
         </form>
     </div>
 
@@ -206,8 +227,18 @@ $queryString = http_build_query($queryParams);
         <form method="post" style="display:inline-block;margin-right:20px;" onsubmit="return confirm('确定批量禁用符合条件的未使用卡密吗？')">
             <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
             <input type="hidden" name="action" value="batch_disable">
-            <input type="text" name="country" placeholder="国家" style="width:110px">
-            <input type="text" name="year" placeholder="年份" style="width:110px">
+            <select name="country" style="width:120px">
+                <option value="">全部国家</option>
+                <?php foreach ($countryOptions as $opt): ?>
+                    <option value="<?= htmlspecialchars($opt) ?>"><?= htmlspecialchars($opt) ?></option>
+                <?php endforeach; ?>
+            </select>
+            <select name="year" style="width:100px">
+                <option value="">全部年份</option>
+                <?php foreach ($yearOptions as $opt): ?>
+                    <option value="<?= htmlspecialchars($opt) ?>"><?= htmlspecialchars($opt) ?></option>
+                <?php endforeach; ?>
+            </select>
             <input type="text" name="remark" placeholder="备注关键词" style="width:130px">
             <button type="submit" class="btn-warning">批量禁用</button>
         </form>
@@ -215,8 +246,18 @@ $queryString = http_build_query($queryParams);
         <form method="post" style="display:inline-block;" onsubmit="return confirm('只启用从未兑换过的已禁用卡密。已兑换后封禁的不会恢复。确定继续？')">
             <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
             <input type="hidden" name="action" value="batch_enable">
-            <input type="text" name="country" placeholder="国家" style="width:110px">
-            <input type="text" name="year" placeholder="年份" style="width:110px">
+            <select name="country" style="width:120px">
+                <option value="">全部国家</option>
+                <?php foreach ($countryOptions as $opt): ?>
+                    <option value="<?= htmlspecialchars($opt) ?>"><?= htmlspecialchars($opt) ?></option>
+                <?php endforeach; ?>
+            </select>
+            <select name="year" style="width:100px">
+                <option value="">全部年份</option>
+                <?php foreach ($yearOptions as $opt): ?>
+                    <option value="<?= htmlspecialchars($opt) ?>"><?= htmlspecialchars($opt) ?></option>
+                <?php endforeach; ?>
+            </select>
             <input type="text" name="remark" placeholder="备注关键词" style="width:130px">
             <button type="submit" class="btn-success">批量启用</button>
         </form>
@@ -225,8 +266,18 @@ $queryString = http_build_query($queryParams);
     <div class="section">
         <form method="get" style="display:inline-block;margin-right:12px">
             <input type="text" name="card_key" placeholder="卡密关键词" value="<?= htmlspecialchars($_GET['card_key'] ?? '') ?>" style="width:140px">
-            <input type="text" name="country" placeholder="国家" value="<?= htmlspecialchars($_GET['country'] ?? '') ?>" style="width:90px">
-            <input type="text" name="year" placeholder="年份" value="<?= htmlspecialchars($_GET['year'] ?? '') ?>" style="width:80px">
+            <select name="country" style="width:120px">
+                <option value="">全部国家</option>
+                <?php foreach ($countryOptions as $opt): ?>
+                    <option value="<?= htmlspecialchars($opt) ?>" <?= (isset($_GET['country']) && $_GET['country'] === $opt) ? 'selected' : '' ?>><?= htmlspecialchars($opt) ?></option>
+                <?php endforeach; ?>
+            </select>
+            <select name="year" style="width:100px">
+                <option value="">全部年份</option>
+                <?php foreach ($yearOptions as $opt): ?>
+                    <option value="<?= htmlspecialchars($opt) ?>" <?= (isset($_GET['year']) && $_GET['year'] === $opt) ? 'selected' : '' ?>><?= htmlspecialchars($opt) ?></option>
+                <?php endforeach; ?>
+            </select>
             <input type="text" name="remark" placeholder="备注关键词" value="<?= htmlspecialchars($_GET['remark'] ?? '') ?>" style="width:120px">
             <select name="status">
                 <option value="">全部状态</option>
@@ -355,18 +406,18 @@ function closeKeysModal() {
 }
 
 function copyGeneratedKeys() {
-    const textarea = document.getElementById('generatedKeys');
-    textarea.select();
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(textarea.value).then(() => alert('已复制全部卡密！'));
+    const text = document.getElementById('generatedKeys').value;
+    if (navigator.clipboard) {
+        navigator.clipboard.writeText(text).then(() => alert('复制成功！'));
     } else {
+        const i = document.createElement('textarea');
+        i.value = text;
+        document.body.appendChild(i);
+        i.select();
         document.execCommand('copy');
-        alert('已复制全部卡密！');
+        document.body.removeChild(i);
+        alert('复制成功！');
     }
-}
-
-window.onclick = function(e) {
-    if (e.target == document.getElementById('keysModal')) closeKeysModal();
 }
 </script>
 </body>
