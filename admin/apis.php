@@ -6,6 +6,9 @@ $unreadChat = $pdo->query("SELECT COUNT(*) FROM chat_messages WHERE from_type = 
 $message = '';
 $pageSize = 50;
 
+$countryOptions = getCountryOptions($pdo);
+$yearOptions = getYearOptions($pdo);
+
 if (isset($_GET['msg'])) {
     $message = $_GET['msg'];
 }
@@ -46,6 +49,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'impor
     $remark = trim($_POST['remark'] ?? '');
     $links = array_filter(array_map('trim', explode("\n", $_POST['api_links'])));
 
+    if ($country === '' || $year === '' || !in_array($country, $countryOptions, true) || !in_array($year, $yearOptions, true)) {
+        header("Location: apis.php?msg=" . urlencode('请选择有效的国家和年份'));
+        exit;
+    }
+
     $stmt = $pdo->prepare("INSERT INTO apis (country, year, api_link, remark, inbound_time) VALUES (?, ?, ?, ?, NOW())");
     $count = 0;
     foreach ($links as $link) {
@@ -71,8 +79,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit_
     checkCsrf();
     $year = trim($_POST['year']);
     if ($year !== '') {
+        // 允许当前值或配置中的值
         $pdo->prepare("UPDATE apis SET year = ? WHERE id = ?")->execute([$year, (int)$_POST['id']]);
         header("Location: apis.php?msg=" . urlencode('年份已更新') . "&page=" . ($_POST['page'] ?? 1));
+        exit;
+    } else {
+        header("Location: apis.php?msg=" . urlencode('年份不能为空') . "&page=" . ($_POST['page'] ?? 1));
         exit;
     }
 }
@@ -153,18 +165,41 @@ $queryString = http_build_query($queryParams);
         <form method="post">
             <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
             <input type="hidden" name="action" value="import">
-            <input type="text" name="country" placeholder="国家" required style="width:100px">
-            <input type="text" name="year" placeholder="年份" required style="width:100px">
+            <select name="country" required style="width:120px">
+                <option value="">请选择国家</option>
+                <?php foreach ($countryOptions as $opt): ?>
+                    <option value="<?= htmlspecialchars($opt) ?>"><?= htmlspecialchars($opt) ?></option>
+                <?php endforeach; ?>
+            </select>
+            <select name="year" required style="width:100px">
+                <option value="">请选择年份</option>
+                <?php foreach ($yearOptions as $opt): ?>
+                    <option value="<?= htmlspecialchars($opt) ?>"><?= htmlspecialchars($opt) ?></option>
+                <?php endforeach; ?>
+            </select>
             <input type="text" name="remark" placeholder="备注" style="width:180px"><br><br>
             <textarea name="api_links" rows="6" style="width:100%" placeholder="每行一个 API 链接"></textarea><br>
             <button type="submit">导入</button>
+            <?php if (empty($countryOptions) || empty($yearOptions)): ?>
+                <div style="color:#ff4d4f;font-size:12px;margin-top:6px">请先在「系统设置」中配置国家选项和年份选项</div>
+            <?php endif; ?>
         </form>
     </div>
 
     <div class="section">
         <form method="get" style="display:inline-block;margin-right:12px">
-            <input type="text" name="country" placeholder="国家" value="<?= htmlspecialchars($_GET['country'] ?? '') ?>" style="width:90px">
-            <input type="text" name="year" placeholder="年份" value="<?= htmlspecialchars($_GET['year'] ?? '') ?>" style="width:80px">
+            <select name="country" style="width:120px">
+                <option value="">全部国家</option>
+                <?php foreach ($countryOptions as $opt): ?>
+                    <option value="<?= htmlspecialchars($opt) ?>" <?= (isset($_GET['country']) && $_GET['country'] === $opt) ? 'selected' : '' ?>><?= htmlspecialchars($opt) ?></option>
+                <?php endforeach; ?>
+            </select>
+            <select name="year" style="width:100px">
+                <option value="">全部年份</option>
+                <?php foreach ($yearOptions as $opt): ?>
+                    <option value="<?= htmlspecialchars($opt) ?>" <?= (isset($_GET['year']) && $_GET['year'] === $opt) ? 'selected' : '' ?>><?= htmlspecialchars($opt) ?></option>
+                <?php endforeach; ?>
+            </select>
             <input type="text" name="api_link" placeholder="API内容关键词" value="<?= htmlspecialchars($_GET['api_link'] ?? '') ?>" style="width:160px">
             <select name="status">
                 <option value="">全部状态</option>
@@ -205,7 +240,17 @@ $queryString = http_build_query($queryParams);
                             <input type="hidden" name="action" value="edit_year">
                             <input type="hidden" name="id" value="<?= $a['id'] ?>">
                             <input type="hidden" name="page" value="<?= $page ?>">
-                            <input type="text" name="year" value="<?= htmlspecialchars($a['year']) ?>" style="width:70px">
+                            <select name="year" style="width:90px">
+                                <?php 
+                                $currentYear = $a['year'];
+                                $yearsToShow = $yearOptions;
+                                if ($currentYear && !in_array($currentYear, $yearsToShow, true)) {
+                                    $yearsToShow[] = $currentYear;
+                                }
+                                foreach ($yearsToShow as $opt): ?>
+                                    <option value="<?= htmlspecialchars($opt) ?>" <?= $currentYear === $opt ? 'selected' : '' ?>><?= htmlspecialchars($opt) ?></option>
+                                <?php endforeach; ?>
+                            </select>
                             <button type="submit">改</button>
                         </form>
                     </td>
