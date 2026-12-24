@@ -260,6 +260,7 @@ if ($isLogged) {
             word-break: break-word;
             white-space: normal;
             text-align: left;
+            overflow: hidden;
         }
         .msg.user .bubble {
             background: #1890ff;
@@ -278,8 +279,11 @@ if ($isLogged) {
         }
         .msg.user .bubble a { color: #fff; }
         .bubble img {
-            max-width: 220px;
+            max-width: min(220px, 100%);
             max-height: 220px;
+            width: auto;
+            height: auto;
+            object-fit: contain;
             border-radius: 6px;
             margin-top: 6px;
             display: block;
@@ -366,6 +370,10 @@ if ($isLogged) {
 
         @media (max-width: 600px) {
             .bubble { max-width: 85%; }
+            .bubble img {
+                max-width: min(200px, 100%);
+                max-height: 200px;
+            }
         }
     </style>
 </head>
