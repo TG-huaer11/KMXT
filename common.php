@@ -354,3 +354,23 @@ function adminHeader($title) {
     echo '<a href="logout.php">退出</a>';
     echo '</div></div>';
 }
+
+function getCountryOptions($pdo) {
+    try {
+        $val = $pdo->query("SELECT value FROM settings WHERE name = 'country_options'")->fetchColumn();
+        $arr = json_decode($val ?: '[]', true);
+        return is_array($arr) ? array_values(array_filter(array_map('trim', $arr))) : [];
+    } catch (Exception $e) {
+        return [];
+    }
+}
+
+function getYearOptions($pdo) {
+    try {
+        $val = $pdo->query("SELECT value FROM settings WHERE name = 'year_options'")->fetchColumn();
+        $arr = json_decode($val ?: '[]', true);
+        return is_array($arr) ? array_values(array_filter(array_map('trim', $arr))) : [];
+    } catch (Exception $e) {
+        return [];
+    }
+}
